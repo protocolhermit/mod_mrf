@@ -1,6 +1,7 @@
 #ifndef MRF_CHARGING_H
 #define MRF_CHARGING_H
 
+#include <stddef.h>
 #include "mod_mrf.h"
 
 typedef struct {

@@ -1,6 +1,7 @@
 #ifndef MRF_SIP_H
 #define MRF_SIP_H
 
+#include <stddef.h>
 #include "mod_mrf.h"
 
 int mrf_sip_parse_pa_identity(const char *header_val, char *out_identity, size_t max_len);
