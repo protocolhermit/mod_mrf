@@ -52,6 +52,7 @@ void test_conf_uri_parsing(void) {
     int res = mrf_conf_parse_uri(uri, &params);
     assert(res == 0);
     assert(strcmp(params.room_id, "room999") == 0);
+    assert(strcmp(params.profile_name, "ultrahd") == 0);
     printf("PASS: test_conf_uri_parsing\n");
 }
 
@@ -72,6 +73,9 @@ void test_charging_event_building(void) {
     assert(event_data.header_count == 9);
     assert(strcmp(event_data.headers[1].header_value, MRF_EVENT_CHARGING) == 0);
     assert(strcmp(event_data.headers[3].header_value, "icid-12345") == 0);
+
+    int emit_res = mrf_charging_emit_event(&session);
+    assert(emit_res == 0);
     printf("PASS: test_charging_event_building\n");
 }
 

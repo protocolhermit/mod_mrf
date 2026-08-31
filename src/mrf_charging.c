@@ -27,3 +27,27 @@ int mrf_charging_build_event_headers(const mrf_session_t *session, mrf_charging_
 
     return 0;
 }
+
+int mrf_charging_emit_event(const mrf_session_t *session) {
+    if (!session) return -1;
+
+#if __has_include(<switch.h>)
+    switch_event_t *event = NULL;
+    if (switch_event_create_subclass(&event, SWITCH_EVENT_CUSTOM, MRF_EVENT_CHARGING) == SWITCH_STATUS_SUCCESS) {
+        mrf_charging_event_data_t data;
+        mrf_charging_build_event_headers(session, &data);
+        for (size_t i = 0; i < data.header_count; i++) {
+            switch_event_add_header_string(event, SWITCH_STACK_BOTTOM, data.headers[i].header_name, data.headers[i].header_value);
+        }
+        switch_event_fire(&event);
+        return 0;
+    }
+#else
+    mrf_charging_event_data_t data;
+    mrf_charging_build_event_headers(session, &data);
+    printf("DEBUG: Emitted %s charging event for ICID: %s\n", MRF_EVENT_CHARGING, session->icid ? session->icid : "none");
+    return 0;
+#endif
+
+    return -1;
+}

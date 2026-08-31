@@ -14,5 +14,6 @@ typedef struct {
 } mrf_charging_event_data_t;
 
 int mrf_charging_build_event_headers(const mrf_session_t *session, mrf_charging_event_data_t *out_data);
+int mrf_charging_emit_event(const mrf_session_t *session);
 
 #endif /* MRF_CHARGING_H */
