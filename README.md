@@ -46,6 +46,11 @@
 - `src/mrf_charging.h` / `src/mrf_charging.c`: 3GPP TS 32.260 charging telemetry event data building (`mrf::charging_event`).
 - `tests/test_mrf.c`: Standalone test suite verifying SIP header parsing, SDP AMR verification, URI resolution, and charging telemetry event creation.
 
+## Documentation (Diátaxis Framework)
+- 📘 [**Technical Architecture & Implementation Specification**](docs/TECHNICAL_IMPLEMENTATION.md) — Technical deep-dive, C component breakdown, memory structures, and sequence diagrams.
+- 📗 [**User & Configuration Guide**](docs/USER_GUIDE.md) — FreeSWITCH XML dialplan configuration, Sofia SIP profile integration, Request-URI formats, CLI API reference, and ESL charging telemetry events.
+- 📙 [**Deployment & Installation Guide**](docs/DEPLOYMENT.md) — Prerequisites, step-by-step compilation, unit test execution, shared library installation, and troubleshooting recipes.
+
 ## Building & Testing
 ```bash
 make test_mrf

@@ -1,0 +1,207 @@
+# `mod_mrf` Technical Architecture & Implementation Specification
+
+**Document Type:** Explanation & Technical Reference (Diátaxis Framework)  
+**Target Audience:** Core Telecom Engineers, C Software Developers, System Architects  
+**Standards Compliance:** 3GPP Release 19 (TS 23.228, TS 24.229, TS 24.147, TS 26.114, TS 32.260), IETF RFC 4240, RFC 5552  
+
+---
+
+## 1. Executive Summary & Architecture Overview
+
+`mod_mrf` is a native C module built for the FreeSWITCH Communications Platform. It implements an integrated 3GPP Media Resource Function (MRF). 
+
+In traditional 3GPP LTE/5G IMS architectures, the MRF is split into two physical or logical nodes:
+* **MRFC (Media Resource Function Controller):** Handles SIP signaling over the Mr interface (TS 24.229) and controls the processor over H.248 (Megaco) / Mp interface (TS 23.333).
+* **MRFP (Media Resource Function Processor):** Processes media streams, mixes multi-party audio, and renders IVR prompts.
+
+`mod_mrf` consolidates the **MRFC** and **MRFP** within a single FreeSWITCH process. By eliminating the external H.248 Mp interface, session control and media manipulation occur inside high-performance C memory structures, reducing call setup latency and network complexity.
+
+```
+                  +---------------------------------------------------+
+                  |            3GPP IMS Core (S-CSCF / AS)            |
+                  +---------------------------------------------------+
+                                            │
+                                            │ SIP INVITE (Mr Interface)
+                                            ▼
+                  +---------------------------------------------------+
+                  |                 FreeSWITCH Core                   |
+                  |  +---------------------------------------------+  |
+                  |  |      Sofia SIP Stack (mod_sofia)            |  |
+                  |  +---------------------------------------------+  |
+                  |                         │                         |
+                  |                         ▼                         |
+                  |  +---------------------------------------------+  |
+                  |  |             mod_mrf.so (C Core)             |  |
+                  |  |  +---------------------------------------+  |  |
+                  |  |  | 1. SIP/SDP Parser (TS 24.229/26.114)   |  |  |
+                  |  |  | 2. IVR Resolver (RFC 4240/5552)         |  |  |
+                  |  |  | 3. Conference Resolver (TS 24.147)     |  |  |
+                  |  |  | 4. Charging Generator (TS 32.260)      |  |  |
+                  |  |  +---------------------------------------+  |  |
+                  |  +---------------------------------------------+  |
+                  |           │                           │           |
+                  |           ▼                           ▼           |
+                  |  +------------------+     +--------------------+  |
+                  |  | mod_dptools (IVR) |     | mod_conference     |  |
+                  |  +------------------+     +--------------------+  |
+                  +---------------------------------------------------+
+```
+
+---
+
+## 2. Component Layout & Module Structure
+
+The codebase lives in `mod_mrf` and is organized into decoupled functional translation units:
+
+```
+mod_mrf/
+├── Makefile                        # Build system configuration
+├── README.md                       # High-level overview
+├── docs/
+│   ├── TECHNICAL_IMPLEMENTATION.md # Technical Architecture Deep-Dive (This File)
+│   ├── USER_GUIDE.md               # Configuration & XML Dialplan Guide
+│   └── DEPLOYMENT.md               # Compilation & Deployment Recipe
+├── src/
+│   ├── mod_mrf.h                   # Core headers, data structures, and macros
+│   ├── mod_mrf.c                   # Module lifecycle & FreeSWITCH channel execution
+│   ├── mrf_sip.h / mrf_sip.c       # TS 24.229 SIP header & TS 26.114 SDP AMR validation
+│   ├── mrf_ivr.h / mrf_ivr.c       # RFC 4240 / RFC 5552 IVR & announcement parser
+│   ├── mrf_conference.h / .c       # TS 24.147 Multi-party conferencing resolver
+│   └── mrf_charging.h / .c     # TS 32.260 Telemetry builder & event emitter
+└── tests/
+    └── test_mrf.c                  # Standalone C unit test runner
+```
+
+---
+
+## 3. Detailed Data Structures & Memory Management
+
+### 3.1 Session State (`mrf_session_t`)
+Each call handled by `mod_mrf` allocates an `mrf_session_t` object using FreeSWITCH's memory pool (`switch_core_session_alloc`). This guarantees automatic memory reclamation upon call teardown without manual `free()` calls.
+
+```c
+typedef enum {
+    MRF_SERVICE_UNKNOWN = 0,
+    MRF_SERVICE_IVR,
+    MRF_SERVICE_CONFERENCE
+} mrf_service_type_t;
+
+typedef struct {
+    uint8_t octet_aligned;
+    char mode_set[64];
+    uint32_t payload_type;
+    char codec_name[32];
+} mrf_codec_params_t;
+
+typedef struct {
+    switch_core_session_t *fs_session;
+    char *pa_identity;        /* 3GPP P-Asserted-Identity */
+    char *icid;               /* IMS Charging Identifier */
+    char *orig_ioi;           /* Originating Inter-Operator Identifier */
+    char *term_ioi;           /* Terminating Inter-Operator Identifier */
+    mrf_service_type_t service_type;
+    char *resource_uri;       /* Request-URI */
+    mrf_codec_params_t codec_params;
+    switch_time_t start_time; /* Microsecond epoch */
+    switch_time_t answer_time;
+    switch_time_t end_time;
+} mrf_session_t;
+```
+
+---
+
+## 4. Deep-Dive Subsystem Mechanics
+
+### 4.1 SIP & SDP Parsing Subsystem (`mrf_sip.c`)
+
+1. **`P-Asserted-Identity` Extraction (`mrf_sip_parse_pa_identity`)**:
+   * Scans string for `<` and `>` angle brackets. Extracts the enclosed URI (`sip:user@domain`).
+   * Falls back to `sip_h_From` or `caller_id_number` if the header is absent.
+
+2. **`P-Charging-Vector` Extraction (`mrf_sip_parse_charging_vector`)**:
+   * Parses key-value pairs: `icid-value=`, `orig-ioi=`, `term-ioi=`.
+   * Unquotes parameter strings when delimited by `"` quotes.
+   * **Fallback Logic:** If `icid-value` is empty or missing, `mod_mrf.c` auto-generates a fallback ICID formatted as `mrf-local-<session_uuid>`.
+
+3. **SDP AMR/AMR-WB Parameter Validation (`mrf_sip_validate_sdp_amr`)**:
+   * Inspects `m=audio` SDP lines for `AMR-WB` (16 kHz wideband) and `AMR` (8 kHz narrowband).
+   * Parses `a=fmtp` attributes to verify:
+     * `octet-align`: Enforces `octet-align=1` required by 3GPP TS 26.114 MTSI specifications.
+     * `mode-set`: Extracts active codec rate bitmask string (e.g., `0,1,2`).
+
+### 4.2 RFC 4240 IVR & Announcement Subsystem (`mrf_ivr.c`)
+
+Processes URI patterns matching `sip:annc@...` and `sip:dialog@...`:
+* **File Path (`play=`)**: Extracts target media file URI (e.g., `file:///tmp/welcome.wav`).
+* **Repetition (`repeat=`)**: Converts repeat parameter to integer count. Defaults to `1` if omitted or invalid.
+
+### 4.3 3GPP TS 24.147 Conferencing Subsystem (`mrf_conference.c`)
+
+Processes conference URIs matching `sip:conf=...` or `sip:conf@...`:
+* **Room ID (`conf=`)**: Isolates target conference room identifier (e.g., `room999`).
+* **Profile Name (`profile=`)**: Parses requested audio mix profile (e.g., `ultrahd`). Defaults to `"default"`.
+* **FreeSWITCH Handoff**: Formats room arguments as `room_id@profile_name` when executing FreeSWITCH's `conference` application.
+
+### 4.4 TS 32.260 Charging & Event Telemetry (`mrf_charging.c`)
+
+Generates structured telemetry for online (Ro) / offline (Rf) charging systems:
+* Builds an array of 12 standardized event headers:
+  1. `Event-Name`: `CUSTOM`
+  2. `Event-Subclass`: `mrf::charging_event`
+  3. `P-Asserted-Identity`: Verified user identity
+  4. `P-Charging-Vector-ICID`: IMS Charging Identifier
+  5. `P-Charging-Vector-Orig-IOI`: Originating IOI
+  6. `P-Charging-Vector-Term-IOI`: Terminating IOI
+  7. `MRF-Service-Type`: `IVR` or `CONFERENCE`
+  8. `MRF-Resource-URI`: Full Request-URI
+  9. `MRF-Audio-Codec`: Negotiated codec (`AMR-WB`, `AMR`, `PCMU`)
+  10. `MRF-Start-Time`: Start epoch timestamp
+  11. `MRF-End-Time`: End epoch timestamp
+  12. `MRF-Duration-Sec`: Total session duration integer
+* Dispatches event into FreeSWITCH event bus using `switch_event_create_subclass()` and `switch_event_fire()`.
+
+---
+
+## 5. Execution Flow Sequence Diagram
+
+```mermaid
+sequenceDiagram
+    autonumber
+    participant S_CSCF as 3GPP S-CSCF / AS
+    participant Sofia as mod_sofia (SIP Stack)
+    participant MRF as mod_mrf (mrf_exec)
+    participant FS_Core as FreeSWITCH Media Core
+    participant EventBus as FreeSWITCH Event Bus (ESL)
+
+    S_CSCF->>Sofia: SIP INVITE (Request-URI, P-Asserted-ID, P-Charging-Vector, SDP)
+    Sofia->>MRF: Execute mrf_exec application
+    MRF->>MRF: Allocate mrf_session_t from pool
+    MRF->>MRF: Parse P-Asserted-ID & P-Charging-Vector (Generate fallback ICID if needed)
+    MRF->>MRF: Validate SDP AMR/AMR-WB (octet-align=1, mode-set)
+    alt IVR Request (sip:annc@...)
+        MRF->>FS_Core: switch_core_session_execute_application("playback", file_path)
+        FS_Core-->>MRF: Playback Completed
+    else Conference Request (sip:conf=...)
+        MRF->>FS_Core: switch_core_session_execute_application("conference", room_id@profile)
+        FS_Core-->>MRF: Conference Ended / Hangup
+    end
+    MRF->>MRF: Calculate duration & timestamp markers
+    MRF->>EventBus: Fire custom event (mrf::charging_event)
+    Sofia-->>S_CSCF: 200 OK / BYE
+```
+
+---
+
+## 6. Build & Test Environment Portability
+
+To allow standalone unit testing in developer environments where FreeSWITCH headers are absent, `mod_mrf.h` uses preprocessor guards:
+
+```c
+#if __has_include(<switch.h>)
+#include <switch.h>
+#else
+/* Fallback type definitions and macro stubs for standalone testing */
+#endif
+```
+
+This allows `make test_mrf` to compile cleanly with `-Wall -Werror` on standard Linux machines using GCC or Clang.
