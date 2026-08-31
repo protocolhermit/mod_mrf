@@ -4,6 +4,7 @@
 #include "mrf_sip.h"
 #include "mrf_ivr.h"
 #include "mrf_conference.h"
+#include "mrf_charging.h"
 
 void test_pa_identity_parsing(void) {
     char id[128];
@@ -54,6 +55,26 @@ void test_conf_uri_parsing(void) {
     printf("PASS: test_conf_uri_parsing\n");
 }
 
+void test_charging_event_building(void) {
+    mrf_session_t session;
+    memset(&session, 0, sizeof(session));
+    session.pa_identity = "sip:alice@ims.net";
+    session.icid = "icid-12345";
+    session.orig_ioi = "operatorA.net";
+    session.term_ioi = "operatorB.net";
+    session.service_type = MRF_SERVICE_IVR;
+    session.resource_uri = "sip:annc@mrf.net;play=prompt.wav";
+    strncpy(session.codec_params.codec_name, "AMR-WB", sizeof(session.codec_params.codec_name) - 1);
+
+    mrf_charging_event_data_t event_data;
+    int res = mrf_charging_build_event_headers(&session, &event_data);
+    assert(res == 0);
+    assert(event_data.header_count == 9);
+    assert(strcmp(event_data.headers[1].header_value, MRF_EVENT_CHARGING) == 0);
+    assert(strcmp(event_data.headers[3].header_value, "icid-12345") == 0);
+    printf("PASS: test_charging_event_building\n");
+}
+
 int main(void) {
     printf("=== Running mod_mrf SIP/SDP Unit Tests ===\n");
     test_pa_identity_parsing();
@@ -61,7 +82,9 @@ int main(void) {
     test_sdp_amr_validation();
     test_ivr_uri_parsing();
     test_conf_uri_parsing();
+    test_charging_event_building();
     printf("ALL SIP/SDP TESTS PASSED.\n");
     return 0;
 }
+
 
