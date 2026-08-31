@@ -2,6 +2,7 @@
 #include <string.h>
 #include <assert.h>
 #include "mrf_sip.h"
+#include "mrf_ivr.h"
 
 void test_pa_identity_parsing(void) {
     char id[128];
@@ -33,11 +34,23 @@ void test_sdp_amr_validation(void) {
     printf("PASS: test_sdp_amr_validation\n");
 }
 
+void test_ivr_uri_parsing(void) {
+    mrf_ivr_params_t params;
+    const char *uri = "sip:annc@mrf.net;play=file:///tmp/welcome.wav;repeat=3";
+    int res = mrf_ivr_parse_uri(uri, &params);
+    assert(res == 0);
+    assert(strcmp(params.file_path, "file:///tmp/welcome.wav") == 0);
+    assert(params.repeat_count == 3);
+    printf("PASS: test_ivr_uri_parsing\n");
+}
+
 int main(void) {
     printf("=== Running mod_mrf SIP/SDP Unit Tests ===\n");
     test_pa_identity_parsing();
     test_charging_vector_parsing();
     test_sdp_amr_validation();
+    test_ivr_uri_parsing();
     printf("ALL SIP/SDP TESTS PASSED.\n");
     return 0;
 }
+
