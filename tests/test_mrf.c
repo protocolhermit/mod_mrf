@@ -70,7 +70,7 @@ void test_charging_event_building(void) {
     mrf_charging_event_data_t event_data;
     int res = mrf_charging_build_event_headers(&session, &event_data);
     assert(res == 0);
-    assert(event_data.header_count == 9);
+    assert(event_data.header_count == 12);
     assert(strcmp(event_data.headers[1].header_value, MRF_EVENT_CHARGING) == 0);
     assert(strcmp(event_data.headers[3].header_value, "icid-12345") == 0);
 
@@ -80,14 +80,14 @@ void test_charging_event_building(void) {
 }
 
 int main(void) {
-    printf("=== Running mod_mrf SIP/SDP Unit Tests ===\n");
-    test_pa_identity_parsing();
-    test_charging_vector_parsing();
-    test_sdp_amr_validation();
-    test_ivr_uri_parsing();
-    test_conf_uri_parsing();
-    test_charging_event_building();
-    printf("ALL SIP/SDP TESTS PASSED.\n");
+    printf("=== Running mod_mrf SIP/SDP Unit Tests ===\n"); fflush(stdout);
+    test_pa_identity_parsing(); fflush(stdout);
+    test_charging_vector_parsing(); fflush(stdout);
+    test_sdp_amr_validation(); fflush(stdout);
+    test_ivr_uri_parsing(); fflush(stdout);
+    test_conf_uri_parsing(); fflush(stdout);
+    test_charging_event_building(); fflush(stdout);
+    printf("ALL SIP/SDP TESTS PASSED.\n"); fflush(stdout);
     return 0;
 }
 

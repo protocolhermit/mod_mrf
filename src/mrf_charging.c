@@ -25,6 +25,18 @@ int mrf_charging_build_event_headers(const mrf_session_t *session, mrf_charging_
     add_header(out_data, "MRF-Resource-URI", session->resource_uri);
     add_header(out_data, "MRF-Audio-Codec", session->codec_params.codec_name);
 
+    char time_buf[64];
+    snprintf(time_buf, sizeof(time_buf), "%lld", (long long)session->start_time);
+    add_header(out_data, "MRF-Start-Time", time_buf);
+
+    snprintf(time_buf, sizeof(time_buf), "%lld", (long long)session->end_time);
+    add_header(out_data, "MRF-End-Time", time_buf);
+
+    long long duration_sec = (session->end_time - session->start_time) / 1000000;
+    if (duration_sec < 0) duration_sec = 0;
+    snprintf(time_buf, sizeof(time_buf), "%lld", duration_sec);
+    add_header(out_data, "MRF-Duration-Sec", time_buf);
+
     return 0;
 }
 

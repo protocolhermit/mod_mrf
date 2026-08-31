@@ -56,8 +56,13 @@ SWITCH_STANDARD_APP(mrf_exec_function)
         }
     } else if (mrf_conf_parse_uri(mrf_sess->resource_uri, &conf_params) == 0) {
         mrf_sess->service_type = MRF_SERVICE_CONFERENCE;
-        switch_log_printf(SWITCH_CHANNEL_SESSION_LOG(session), SWITCH_LOG_INFO, "mod_mrf: Dispatching Multi-Party Conference room=%s profile=%s\n", conf_params.room_id, conf_params.profile_name);
-        switch_core_session_execute_application(session, "conference", conf_params.room_id);
+        char conf_app_args[256];
+        if (zstr(conf_params.profile_name) || !strcmp(conf_params.profile_name, "default")) {
+            snprintf(conf_app_args, sizeof(conf_app_args), "%s", conf_params.room_id);
+        } else {
+            snprintf(conf_app_args, sizeof(conf_app_args), "%s@%s", conf_params.room_id, conf_params.profile_name);
+        }
+        switch_core_session_execute_application(session, "conference", conf_app_args);
     } else {
         switch_log_printf(SWITCH_CHANNEL_SESSION_LOG(session), SWITCH_LOG_WARNING, "mod_mrf: Unrecognized MRF Request-URI %s\n", mrf_sess->resource_uri);
     }
