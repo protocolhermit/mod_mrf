@@ -49,6 +49,8 @@ SWITCH_MODULE_UNLOAD_FUNCTION(mod_mrf_unload)
     return SWITCH_STATUS_SUCCESS;
 }
 
+SWITCH_MODULE_DEFINITION(mod_mrf, mod_mrf_load, mod_mrf_unload, NULL);
+
 #else
 
 SWITCH_MODULE_LOAD_FUNCTION(mod_mrf_load)

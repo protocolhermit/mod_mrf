@@ -53,6 +53,5 @@ typedef struct {
 
 SWITCH_MODULE_LOAD_FUNCTION(mod_mrf_load);
 SWITCH_MODULE_UNLOAD_FUNCTION(mod_mrf_unload);
-SWITCH_MODULE_DEFINITION(mod_mrf, mod_mrf_load, mod_mrf_unload, NULL);
 
 #endif /* MOD_MRF_H */
