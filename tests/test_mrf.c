@@ -1,12 +1,43 @@
 #include <stdio.h>
 #include <string.h>
 #include <assert.h>
-#include "mod_mrf.h"
+#include "mrf_sip.h"
+
+void test_pa_identity_parsing(void) {
+    char id[128];
+    int res = mrf_sip_parse_pa_identity("<sip:alice@ims.mnc001.mcc001.3gppnetwork.org>", id, sizeof(id));
+    assert(res == 0);
+    assert(strcmp(id, "sip:alice@ims.mnc001.mcc001.3gppnetwork.org") == 0);
+    printf("PASS: test_pa_identity_parsing\n");
+}
+
+void test_charging_vector_parsing(void) {
+    char icid[64], orig_ioi[64], term_ioi[64];
+    const char *header = "P-Charging-Vector: icid-value=\"123456789@mrf.net\";orig-ioi=operatorA.net;term-ioi=operatorB.net";
+    int res = mrf_sip_parse_charging_vector(header, icid, sizeof(icid), orig_ioi, sizeof(orig_ioi), term_ioi, sizeof(term_ioi));
+    assert(res == 0);
+    assert(strcmp(icid, "123456789@mrf.net") == 0);
+    assert(strcmp(orig_ioi, "operatorA.net") == 0);
+    assert(strcmp(term_ioi, "operatorB.net") == 0);
+    printf("PASS: test_charging_vector_parsing\n");
+}
+
+void test_sdp_amr_validation(void) {
+    mrf_codec_params_t params;
+    const char *sdp = "v=0\r\no=- 123 456 IN IP4 10.0.0.1\r\nm=audio 10000 RTP/AVP 96\r\na=rtpmap:96 AMR-WB/16000/1\r\na=fmtp:96 octet-align=1;mode-set=0,1,2\r\n";
+    int res = mrf_sip_validate_sdp_amr(sdp, &params);
+    assert(res == 0);
+    assert(strcmp(params.codec_name, "AMR-WB") == 0);
+    assert(params.octet_aligned == 1);
+    assert(strcmp(params.mode_set, "0,1,2") == 0);
+    printf("PASS: test_sdp_amr_validation\n");
+}
 
 int main(void) {
-    printf("Running mod_mrf initial scaffolding test...\n");
-    assert(strcmp(MRF_EVENT_CHARGING, "mrf::charging_event") == 0);
-    assert(1 == 1);
-    printf("PASSED: Initial scaffolding test.\n");
+    printf("=== Running mod_mrf SIP/SDP Unit Tests ===\n");
+    test_pa_identity_parsing();
+    test_charging_vector_parsing();
+    test_sdp_amr_validation();
+    printf("ALL SIP/SDP TESTS PASSED.\n");
     return 0;
 }
