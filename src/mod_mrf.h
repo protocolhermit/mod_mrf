@@ -14,8 +14,8 @@ typedef void switch_memory_pool_t;
 #ifndef SWITCH_MODULE_LOAD_FUNCTION
 #define SWITCH_MODULE_LOAD_FUNCTION(name) switch_status_t name(switch_loadable_module_interface_t **module_interface, switch_memory_pool_t *pool)
 #endif
-#ifndef SWITCH_MODULE_UNLOAD_FUNCTION
-#define SWITCH_MODULE_UNLOAD_FUNCTION(name) switch_status_t name(void)
+#ifndef SWITCH_MODULE_SHUTDOWN_FUNCTION
+#define SWITCH_MODULE_SHUTDOWN_FUNCTION(name) switch_status_t name(void)
 #endif
 #ifndef SWITCH_MODULE_DEFINITION
 #define SWITCH_MODULE_DEFINITION(name, load, unload, shutdown)
@@ -52,6 +52,6 @@ typedef struct {
 } mrf_session_t;
 
 SWITCH_MODULE_LOAD_FUNCTION(mod_mrf_load);
-SWITCH_MODULE_UNLOAD_FUNCTION(mod_mrf_unload);
+SWITCH_MODULE_SHUTDOWN_FUNCTION(mod_mrf_shutdown);
 
 #endif /* MOD_MRF_H */

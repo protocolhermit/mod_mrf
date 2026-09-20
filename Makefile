@@ -1,22 +1,29 @@
 MODNAME = mod_mrf
-OBJS = src/mod_mrf.o src/mrf_sip.o src/mrf_ivr.o src/mrf_conference.o src/mrf_charging.o
+OBJS = src/mod_mrf.lo src/mrf_sip.lo src/mrf_ivr.lo src/mrf_conference.lo src/mrf_charging.lo
 
-FREESWITCH_INCLUDES ?= -I/usr/include/freeswitch -I/usr/local/freeswitch/include
+PKG_CONFIG_PATH := /usr/local/freeswitch/lib/pkgconfig
+PKGCONF := PKG_CONFIG_PATH=$(PKG_CONFIG_PATH) pkg-config
+MODDIR := $(shell $(PKGCONF) --variable=modulesdir freeswitch)
+FREESWITCH_INCLUDES ?= -I/usr/local/freeswitch/include/freeswitch
 CFLAGS += -fPIC -Wall -Werror -g $(FREESWITCH_INCLUDES) -I./src
-LDFLAGS += -shared
+LIBTOOL := libtool --quiet --tag=CC
 
-all: $(MODNAME).so test_mrf
+all: $(MODNAME).la test_mrf
 
-$(MODNAME).so: $(OBJS)
-	$(CC) $(LDFLAGS) -o $@ $(OBJS)
+$(MODNAME).la: $(OBJS)
+	$(LIBTOOL) --mode=link $(CC) $(CFLAGS) -o $@ $(OBJS) -rpath $(MODDIR) -module -avoid-version -shared
 
-src/%.o: src/%.c
-	$(CC) $(CFLAGS) -c $< -o $@
+src/%.lo: src/%.c
+	$(LIBTOOL) --mode=compile $(CC) $(CFLAGS) -c $< -o $@
+
+install: $(MODNAME).la
+	$(LIBTOOL) --mode=install install -c $(MODNAME).la $(MODDIR)/
 
 test_mrf: tests/test_mrf.c src/mrf_sip.c src/mrf_ivr.c src/mrf_conference.c src/mrf_charging.c
 	$(CC) -Wall -Werror -g -I./src -DMRF_TEST_SUITE tests/test_mrf.c src/mrf_sip.c src/mrf_ivr.c src/mrf_conference.c src/mrf_charging.c -o test_mrf
 
 clean:
-	rm -f src/*.o *.so test_mrf
+	$(LIBTOOL) --mode=clean rm -f $(MODNAME).la $(OBJS)
+	rm -f test_mrf
 
-.PHONY: all clean
+.PHONY: all install clean

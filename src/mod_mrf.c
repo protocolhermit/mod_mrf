@@ -6,14 +6,15 @@
 
 #if __has_include(<switch.h>)
 
+SWITCH_MODULE_DEFINITION(mod_mrf, mod_mrf_load, mod_mrf_shutdown, NULL);
+
 SWITCH_STANDARD_APP(mrf_exec_function)
 {
     switch_channel_t *channel = switch_core_session_get_channel(session);
-    switch_memory_pool_t *pool = switch_core_session_get_pool(session);
 
     switch_log_printf(SWITCH_CHANNEL_SESSION_LOG(session), SWITCH_LOG_INFO, "mod_mrf: Executing 3GPP MRF logic for channel %s\n", switch_channel_get_name(channel));
 
-    mrf_session_t *mrf_sess = switch_core_session_alloc(pool, sizeof(mrf_session_t));
+    mrf_session_t *mrf_sess = switch_core_session_alloc(session, sizeof(mrf_session_t));
     memset(mrf_sess, 0, sizeof(mrf_session_t));
     mrf_sess->fs_session = session;
     mrf_sess->start_time = switch_micro_time_now();
@@ -106,13 +107,11 @@ SWITCH_MODULE_LOAD_FUNCTION(mod_mrf_load)
     return SWITCH_STATUS_SUCCESS;
 }
 
-SWITCH_MODULE_UNLOAD_FUNCTION(mod_mrf_unload)
+SWITCH_MODULE_SHUTDOWN_FUNCTION(mod_mrf_shutdown)
 {
     switch_log_printf(SWITCH_CHANNEL_LOG, SWITCH_LOG_INFO, "mod_mrf unloaded.\n");
     return SWITCH_STATUS_SUCCESS;
 }
-
-SWITCH_MODULE_DEFINITION(mod_mrf, mod_mrf_load, mod_mrf_unload, NULL);
 
 #else
 
@@ -123,7 +122,7 @@ SWITCH_MODULE_LOAD_FUNCTION(mod_mrf_load)
     return SWITCH_STATUS_SUCCESS;
 }
 
-SWITCH_MODULE_UNLOAD_FUNCTION(mod_mrf_unload)
+SWITCH_MODULE_SHUTDOWN_FUNCTION(mod_mrf_shutdown)
 {
     return SWITCH_STATUS_SUCCESS;
 }
