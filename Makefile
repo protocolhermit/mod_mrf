@@ -5,7 +5,8 @@ PKG_CONFIG_PATH := /usr/local/freeswitch/lib/pkgconfig
 PKGCONF := PKG_CONFIG_PATH=$(PKG_CONFIG_PATH) pkg-config
 MODDIR := $(shell $(PKGCONF) --variable=modulesdir freeswitch)
 FREESWITCH_INCLUDES ?= -I/usr/local/freeswitch/include/freeswitch
-CFLAGS += -fPIC -Wall -Werror -g $(FREESWITCH_INCLUDES) -I./src
+# map the build dir out of debug info so binaries do not embed absolute paths
+CFLAGS += -fdebug-prefix-map=$(CURDIR)=. -fPIC -Wall -Werror -g $(FREESWITCH_INCLUDES) -I./src
 LIBTOOL := libtool --quiet --tag=CC
 
 all: $(MODNAME).la test_mrf
@@ -20,7 +21,7 @@ install: $(MODNAME).la
 	$(LIBTOOL) --mode=install install -c $(MODNAME).la $(MODDIR)/
 
 test_mrf: tests/test_mrf.c src/mrf_sip.c src/mrf_ivr.c src/mrf_conference.c src/mrf_charging.c
-	$(CC) -Wall -Werror -g -I./src -DMRF_TEST_SUITE tests/test_mrf.c src/mrf_sip.c src/mrf_ivr.c src/mrf_conference.c src/mrf_charging.c -o test_mrf
+	$(CC) -fdebug-prefix-map=$(CURDIR)=. -Wall -Werror -g -I./src -DMRF_TEST_SUITE tests/test_mrf.c src/mrf_sip.c src/mrf_ivr.c src/mrf_conference.c src/mrf_charging.c -o test_mrf
 
 clean:
 	$(LIBTOOL) --mode=clean rm -f $(MODNAME).la $(OBJS)

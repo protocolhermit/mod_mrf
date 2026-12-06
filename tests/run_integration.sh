@@ -70,4 +70,6 @@ run conf_inject     uac_reject "sip:conf=room1+1234+flags{moderator}@mrf.test" "
 [ "$(wc -l <$EVENTS)" = "$N1" ] && { PASS=$((PASS+1)); echo "PASS: reject_no_charging_conf"; } || { FAIL=$((FAIL+1)); echo "FAIL: reject_no_charging_conf"; }
 [ -n "${KEEP:-}" ] || $FS_CLI -x "fsctl shutdown now" >/dev/null 2>&1
 echo "== $PASS passed, $FAIL failed (logs: $BASE) =="
+# FreeSWITCH logs/db embed the machine hostname: keep them only when something failed (or KEEP=1)
+if [ $FAIL = 0 ]; then sleep 2; [ -n "${KEEP:-}" ] || rm -rf $BASE; fi
 [ $FAIL = 0 ]

@@ -18,5 +18,7 @@ while True:
     ev = {}
     for l in body.splitlines():
         k, _, v = l.partition(": "); ev.setdefault(k, []).append(urllib.parse.unquote(v))
+    for k in [k for k in ev if k.startswith("FreeSWITCH-") or k == "Core-UUID"]:
+        del ev[k]   # host-identifying headers FreeSWITCH adds to every event
     if ev.get("Event-Subclass"):
         with open(out, "a") as o: o.write(json.dumps(ev) + "\n")
