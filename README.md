@@ -16,7 +16,7 @@ charging events for an external billing system.
 | IMS headers | Reads `P-Asserted-Identity` and `P-Charging-Vector` (ICID, orig/term IOI) | 3GPP TS 24.229 |
 | SDP | Selects AMR-WB / AMR / first offered codec, `octet-align`, `mode-set` | 3GPP TS 26.114 |
 | Charging | `mrf::charging_event` custom events: `START`, periodic `INTERIM`, `STOP` | 3GPP TS 32.260 (event data only) |
-| Policy | Request-URI validation, optional `sound-root` and conference-profile allowlists | – |
+| Policy | Request-URI validation; `play=` is confined to `sound-root`; optional conference-profile allowlist | – |
 | CLI | `mrf status`, `mrf sessions`, `mrf conf list` | – |
 
 `sip:dialog@…` is handled like an announcement (file playback); VoiceXML dialogs are **not** interpreted.
@@ -62,11 +62,12 @@ If FreeSWITCH is not under `/usr/local/freeswitch`, set `PKG_CONFIG_PATH` and `F
    <param name="p-asserted-id-parse" value="verbatim"/>
    ```
 
-3. **(Recommended) restrict what callers can request** in `autoload_configs/mrf.conf.xml`:
+3. **(Recommended) set the sound root and restrict what callers can request** in `autoload_configs/mrf.conf.xml`:
 
    ```xml
    <configuration name="mrf.conf" description="mod_mrf">
      <settings>
+       <!-- play= is relative to this directory (default: FreeSWITCH's sounds dir) -->
        <param name="sound-root" value="/var/lib/freeswitch/sounds"/>
        <param name="conference-profiles" value="default"/>
        <param name="interim-interval" value="60"/>   <!-- seconds; 0 disables INTERIM events -->
@@ -74,7 +75,8 @@ If FreeSWITCH is not under `/usr/local/freeswitch`, set `PKG_CONFIG_PATH` and `F
    </configuration>
    ```
 
-   With no `mrf.conf`, any validated path and any existing conference profile can be requested.
+   With no `mrf.conf`, `sound-root` defaults to FreeSWITCH's sounds directory and any existing conference
+   profile can be requested.
 
 Full details: [User & Configuration Guide](docs/USER_GUIDE.md).
 
@@ -82,7 +84,7 @@ Full details: [User & Configuration Guide](docs/USER_GUIDE.md).
 
 | Service | URI | Constraints |
 |---|---|---|
-| Announcement | `sip:annc@mrf.example.net;play=/var/lib/freeswitch/sounds/welcome.wav;repeat=3` | `play` is an absolute local path (optional `file://`); no `..`, no other schemes, no `$ { }`; `repeat` is clamped to 1–10 |
+| Announcement | `sip:annc@mrf.example.net;play=en/welcome.wav;repeat=3` | `play` is a **relative** path under `sound-root` (default: FreeSWITCH's sounds directory); absolute paths, `file://`, any scheme (`:`), `..`, `$ { }` are rejected; `repeat` is clamped to 1–10 |
 | Conference | `sip:conf=room101@mrf.example.net;profile=ultrahd` | room and profile `[A-Za-z0-9_-]` only |
 
 Anything else, or anything outside the `mrf.conf` policy, is answered `404` and is **not** charged.

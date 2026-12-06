@@ -70,23 +70,26 @@ Ensure the following parameters are enabled:
 
 Plays audio prompts to the caller.
 
-* **Format:** `sip:annc@<domain>;play=<audio_file_uri>[;repeat=<count>]`
-* **Constraints:** `play` must be an absolute local path (optionally prefixed `file://`). Other schemes
-  (`http://`, `tone_stream://`, ...), `..`, whitespace and `$ { } % ' " \` ` are rejected. `repeat` is clamped to 1-10.
-  A request that violates these is answered `404` and is not charged.
+* **Format:** `sip:annc@<domain>;play=<relative_path>[;repeat=<count>]` (relative to `sound-root`, see 4.4)
+* **Constraints:** `play` is a **relative** path such as `welcome.wav` or `en/us/welcome.wav`, resolved to
+  `<sound-root>/<play>`. Absolute paths, `file://`, any scheme (anything containing `:`, e.g. `http://`,
+  `tone_stream://`), `.` / `..` / empty path segments, whitespace and `$ { } % ' " \` ` are rejected; allowed
+  characters are letters, digits and `. _ + @ , ~ - /`. A file that exists must also resolve (following symlinks)
+  to a location inside `sound-root`. `repeat` is clamped to 1-10. A request that violates these is answered
+  `404` and is not charged.
 * **Examples:**
   * Play file once:
-    `sip:annc@mrf.operator.net;play=file:///var/lib/freeswitch/sounds/en/us/callie/ivy/8000/ivr-welcome.wav`
+    `sip:annc@mrf.operator.net;play=en/us/callie/ivy/8000/ivr-welcome.wav`
   * Play file 3 times:
-    `sip:annc@mrf.operator.net;play=file:///tmp/announcement.wav;repeat=3`
+    `sip:annc@mrf.operator.net;play=announcement.wav;repeat=3`
 
 ### 4.2 RFC 5552 VoiceXML & Interactive Dialog (`sip:dialog@...`)
 
 Triggers interactive voice dialogs.
 
-* **Format:** `sip:dialog@<domain>;play=<audio_file_uri>`
+* **Format:** `sip:dialog@<domain>;play=<relative_path>` (same rules as 4.1)
 * **Example:**
-  `sip:dialog@mrf.operator.net;play=file:///tmp/pin_prompt.wav`
+  `sip:dialog@mrf.operator.net;play=pin_prompt.wav`
 
 ### 4.3 3GPP TS 24.147 Multi-Party Conferencing (`sip:conf=...`)
 
@@ -103,13 +106,14 @@ Bridges callers into multi-party audio mix rooms.
 
 ### 4.4 Restricting what callers can request (`mrf.conf`)
 
-By default any validated `play=` path and any existing conference profile can be requested. To restrict them,
+`play=` is always relative to `sound-root`, which defaults to FreeSWITCH's sounds directory. By default any
+existing conference profile can be requested. To set the root explicitly and restrict profiles,
 create `conf/autoload_configs/mrf.conf.xml` (read at module load; reload the module to apply changes):
 
 ```xml
 <configuration name="mrf.conf" description="mod_mrf">
   <settings>
-    <!-- play= must lie under this directory (whole-directory match; file:// prefix allowed) -->
+    <!-- play= is resolved relative to this directory and must stay inside it (default: FreeSWITCH sounds dir) -->
     <param name="sound-root" value="/var/lib/freeswitch/sounds"/>
     <!-- comma-separated; profile= must be listed ("default" must be listed to allow the default profile) -->
     <param name="conference-profiles" value="default,ultrahd"/>
@@ -119,7 +123,8 @@ create `conf/autoload_configs/mrf.conf.xml` (read at module load; reload the mod
 </configuration>
 ```
 
-A request outside the policy is answered `404` and is not charged. Leaving a parameter out leaves it unrestricted.
+A request outside the policy is answered `404` and is not charged. Leaving `conference-profiles` out leaves profiles
+unrestricted; leaving `sound-root` out uses the default above.
 
 ---
 
@@ -161,7 +166,7 @@ P-Charging-Vector-ICID: icid-value=987654321@mrf.operator.net
 P-Charging-Vector-Orig-IOI: operatorA.net
 P-Charging-Vector-Term-IOI: operatorB.net
 MRF-Service-Type: IVR
-MRF-Resource-URI: sip:annc@mrf.operator.net;play=file:///tmp/welcome.wav
+MRF-Resource-URI: sip:annc@mrf.operator.net;play=welcome.wav
 MRF-Audio-Codec: AMR-WB
 MRF-Start-Time: 1772370000000000
 MRF-End-Time: 1772370015000000

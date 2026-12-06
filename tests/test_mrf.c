@@ -58,10 +58,10 @@ void test_sdp_amr_validation(void) {
 
 void test_ivr_uri_parsing(void) {
     mrf_ivr_params_t params;
-    const char *uri = "sip:annc@mrf.net;play=file:///tmp/welcome.wav;repeat=3";
+    const char *uri = "sip:annc@mrf.net;play=en/us/welcome.wav;repeat=3";
     int res = mrf_ivr_parse_uri(uri, &params);
     assert(res == 0);
-    assert(strcmp(params.file_path, "file:///tmp/welcome.wav") == 0);
+    assert(strcmp(params.file_path, "en/us/welcome.wav") == 0);   /* relative to sound-root; resolved by the module */
     assert(params.repeat_count == 3);
     printf("PASS: test_ivr_uri_parsing\n");
 }
@@ -119,9 +119,15 @@ void test_ivr_rejects_bad_play(void) {
     mrf_ivr_params_t p;
     assert(ivr("sip:annc@mrf.net;play=http://evil/x.wav", &p) != 0);       /* remote scheme / SSRF */
     assert(ivr("sip:annc@mrf.net;play=tone_stream://%(1000,0,350)", &p) != 0);
-    assert(ivr("sip:annc@mrf.net;play=/var/../etc/passwd", &p) != 0);       /* traversal */
-    assert(ivr("sip:annc@mrf.net;play=relative.wav", &p) != 0);             /* not absolute */
-    assert(ivr("sip:annc@mrf.net;play=/tmp/${system id}.wav", &p) != 0);    /* var expansion */
+    assert(ivr("sip:annc@mrf.net;play=local_stream://moh", &p) != 0);
+    assert(ivr("sip:annc@mrf.net;play=file:///tmp/a.wav", &p) != 0);        /* file:// is an absolute path in disguise */
+    assert(ivr("sip:annc@mrf.net;play=/tmp/a.wav", &p) != 0);               /* absolute paths are never accepted */
+    assert(ivr("sip:annc@mrf.net;play=../etc/passwd", &p) != 0);            /* traversal */
+    assert(ivr("sip:annc@mrf.net;play=en/../../etc/passwd", &p) != 0);
+    assert(ivr("sip:annc@mrf.net;play=a//b.wav", &p) != 0);                 /* empty path segment */
+    assert(ivr("sip:annc@mrf.net;play=tmp/${system id}.wav", &p) != 0);     /* var expansion */
+    assert(ivr("sip:annc@mrf.net;play=a%2e%2e/b.wav", &p) != 0);            /* no percent-decoding tricks */
+    assert(ivr("sip:annc@mrf.net;play=ok.wav", &p) == 0 && strcmp(p.file_path, "ok.wav") == 0);
     assert(ivr("sip:annc@mrf.net;play=", &p) != 0);                         /* empty */
     assert(ivr("sip:annc@mrf.net", &p) != 0);                               /* missing */
     printf("PASS: test_ivr_rejects_bad_play\n");
@@ -129,19 +135,19 @@ void test_ivr_rejects_bad_play(void) {
 
 void test_ivr_repeat_capped(void) {
     mrf_ivr_params_t p;
-    assert(ivr("sip:annc@mrf.net;play=/tmp/a.wav;repeat=2000000000", &p) == 0);
+    assert(ivr("sip:annc@mrf.net;play=a.wav;repeat=2000000000", &p) == 0);
     assert(p.repeat_count == MRF_IVR_MAX_REPEAT);
-    assert(ivr("sip:annc@mrf.net;play=/tmp/a.wav;repeat=99999999999999999999", &p) == 0);
+    assert(ivr("sip:annc@mrf.net;play=a.wav;repeat=99999999999999999999", &p) == 0);
     assert(p.repeat_count == MRF_IVR_MAX_REPEAT);
-    assert(ivr("sip:annc@mrf.net;play=/tmp/a.wav;repeat=-5", &p) == 0);
+    assert(ivr("sip:annc@mrf.net;play=a.wav;repeat=-5", &p) == 0);
     assert(p.repeat_count == 1);
     printf("PASS: test_ivr_repeat_capped\n");
 }
 
 void test_ivr_key_boundary_and_overflow(void) {
     mrf_ivr_params_t p;
-    assert(ivr("sip:annc@mrf.net;xplay=/tmp/a.wav", &p) != 0);              /* xplay= is not play= */
-    char big[600] = "sip:annc@mrf.net;play=/";
+    assert(ivr("sip:annc@mrf.net;xplay=a.wav", &p) != 0);              /* xplay= is not play= */
+    char big[600] = "sip:annc@mrf.net;play=";
     memset(big + strlen(big), 'a', 400);
     assert(ivr(big, &p) != 0);                                              /* too long: reject, don't truncate */
     assert(ivr("garbage", &p) != 0);
@@ -232,13 +238,20 @@ void test_charging_vector_edge_cases(void) {
 }
 
 void test_policy_allowlists(void) {
-    /* sound root: empty/NULL root = unrestricted; otherwise path must sit under root/ (not just share a prefix) */
-    assert(mrf_ivr_path_allowed("/any/where.wav", NULL) && mrf_ivr_path_allowed("/any/where.wav", ""));
+    /* resolution: relative play= -> <sound-root>/<path>; root must be a non-empty absolute directory */
+    char full[64];
+    assert(mrf_ivr_resolve("/var/sounds", "en/a.wav", full, sizeof(full)) == 0 && strcmp(full, "/var/sounds/en/a.wav") == 0);
+    assert(mrf_ivr_resolve("/var/sounds/", "a.wav", full, sizeof(full)) == 0 && strcmp(full, "/var/sounds/a.wav") == 0);
+    assert(mrf_ivr_resolve("", "a.wav", full, sizeof(full)) != 0 && mrf_ivr_resolve(NULL, "a.wav", full, sizeof(full)) != 0);
+    assert(mrf_ivr_resolve("relative/root", "a.wav", full, sizeof(full)) != 0);
+    assert(mrf_ivr_resolve("/var/sounds", "a.wav", full, 10) != 0);                    /* too small: no truncation */
+    assert(mrf_ivr_resolve("/var/sounds", "/etc/passwd", full, sizeof(full)) != 0);     /* never an absolute path */
+    /* containment (applied to realpath() results by the module): whole-directory match only */
     assert(mrf_ivr_path_allowed("/var/sounds/a.wav", "/var/sounds"));
-    assert(mrf_ivr_path_allowed("file:///var/sounds/sub/a.wav", "/var/sounds/"));
+    assert(mrf_ivr_path_allowed("/var/sounds/sub/a.wav", "/var/sounds/"));
     assert(!mrf_ivr_path_allowed("/var/sounds-evil/a.wav", "/var/sounds"));
     assert(!mrf_ivr_path_allowed("/etc/a.wav", "/var/sounds"));
-    assert(!mrf_ivr_path_allowed("file:///etc/a.wav", "/var/sounds"));
+    assert(!mrf_ivr_path_allowed("/etc/a.wav", NULL) && !mrf_ivr_path_allowed("/etc/a.wav", ""));
     /* conference profiles: unset = any; otherwise exact match in the comma list */
     assert(mrf_conf_profile_allowed("anything", NULL) && mrf_conf_profile_allowed("anything", ""));
     assert(mrf_conf_profile_allowed("ultrahd", "default, ultrahd"));

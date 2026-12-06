@@ -24,6 +24,9 @@
 #include "mrf_conference.h"
 #include "mrf_charging.h"
 
+#include <limits.h>
+#include <stdlib.h>
+
 #if __has_include(<switch.h>)
 
 SWITCH_MODULE_DEFINITION(mod_mrf, mod_mrf_load, mod_mrf_shutdown, NULL);
@@ -39,6 +42,8 @@ static long g_interim_secs = 60;   /* interim-interval; 0 disables interim event
 static void mrf_load_config(void)
 {
     switch_xml_t cfg, xml, settings, param;
+    /* play= is relative to sound-root; default to FreeSWITCH's own sounds directory */
+    if (SWITCH_GLOBAL_dirs.sounds_dir) snprintf(g_sound_root, sizeof(g_sound_root), "%s", SWITCH_GLOBAL_dirs.sounds_dir);
     if (!(xml = switch_xml_open_cfg("mrf.conf", &cfg, NULL))) return;
     if ((settings = switch_xml_child(cfg, "settings"))) {
         for (param = switch_xml_child(settings, "param"); param; param = param->next) {
@@ -95,10 +100,20 @@ static int mrf_app_failed(switch_channel_t *channel, switch_status_t status)
     return status != SWITCH_STATUS_SUCCESS || (resp && (strcasestr(resp, "NOT FOUND") || strcasestr(resp, "ERROR")));
 }
 
-/* RFC 4240 announcement: answer, then play the file repeat_count times (stops on failure/hangup). */
-static void mrf_run_ivr(switch_core_session_t *session, switch_channel_t *channel, mrf_session_t *mrf_sess, const mrf_ivr_params_t *p)
+/* Resolve the relative play= against sound-root. A file that exists must also resolve (symlinks
+ * followed) to somewhere inside sound-root; a missing file is passed through so playback reports it. */
+static int mrf_resolve_play(const mrf_ivr_params_t *p, char *out, size_t out_len)
 {
-    switch_log_printf(SWITCH_CHANNEL_SESSION_LOG(session), SWITCH_LOG_INFO, "mod_mrf: Dispatching IVR playback file=%s repeat=%d\n", p->file_path, p->repeat_count);
+    char real[PATH_MAX], real_root[PATH_MAX];
+    if (mrf_ivr_resolve(g_sound_root, p->file_path, out, out_len) != 0) return -1;
+    if (realpath(out, real) && (!realpath(g_sound_root, real_root) || !mrf_ivr_path_allowed(real, real_root))) return -1;
+    return 0;
+}
+
+/* RFC 4240 announcement: answer, then play the file repeat_count times (stops on failure/hangup). */
+static void mrf_run_ivr(switch_core_session_t *session, switch_channel_t *channel, mrf_session_t *mrf_sess, const mrf_ivr_params_t *p, const char *play_path)
+{
+    switch_log_printf(SWITCH_CHANNEL_SESSION_LOG(session), SWITCH_LOG_INFO, "mod_mrf: Dispatching IVR playback file=%s repeat=%d\n", play_path, p->repeat_count);
     if (switch_channel_answer(channel) != SWITCH_STATUS_SUCCESS) { mrf_sess->outcome = MRF_RESULT_FAILED; return; }
 
     mrf_sess->answer_time = switch_micro_time_now();
@@ -107,7 +122,7 @@ static void mrf_run_ivr(switch_core_session_t *session, switch_channel_t *channe
     /* Without a timer, playback paces itself off inbound RTP and stalls if the UE sends none. */
     if (zstr(switch_channel_get_variable(channel, "timer_name"))) switch_channel_set_variable(channel, "timer_name", "soft");
     for (int i = 0; i < p->repeat_count && switch_channel_ready(channel); i++) {
-        switch_status_t st = switch_core_session_execute_application(session, "playback", p->file_path);
+        switch_status_t st = switch_core_session_execute_application(session, "playback", play_path);
         if (mrf_app_failed(channel, st)) { mrf_sess->outcome = MRF_RESULT_FAILED; break; }
     }
 }
@@ -181,12 +196,14 @@ SWITCH_STANDARD_APP(mrf_exec_function)
     mrf_ivr_params_t ivr_params;
     mrf_conf_params_t conf_params;
 
-    if (mrf_ivr_parse_uri(mrf_sess->resource_uri, &ivr_params) == 0 && !mrf_ivr_path_allowed(ivr_params.file_path, g_sound_root)) {
-        switch_log_printf(SWITCH_CHANNEL_SESSION_LOG(session), SWITCH_LOG_WARNING, "mod_mrf: play= path not allowed by sound-root: %s\n", ivr_params.file_path);
+    char play_path[PATH_MAX];
+
+    if (mrf_ivr_parse_uri(mrf_sess->resource_uri, &ivr_params) == 0 && mrf_resolve_play(&ivr_params, play_path, sizeof(play_path)) != 0) {
+        switch_log_printf(SWITCH_CHANNEL_SESSION_LOG(session), SWITCH_LOG_WARNING, "mod_mrf: play=%s not allowed (outside sound-root %s)\n", ivr_params.file_path, g_sound_root);
     } else if (mrf_ivr_parse_uri(mrf_sess->resource_uri, &ivr_params) == 0) {
         mrf_sess->service_type = MRF_SERVICE_IVR;
         switch_atomic_inc(&g_active_ivr);
-        mrf_run_ivr(session, channel, mrf_sess, &ivr_params);
+        mrf_run_ivr(session, channel, mrf_sess, &ivr_params, play_path);
     } else if (mrf_conf_parse_uri(mrf_sess->resource_uri, &conf_params) == 0 && !mrf_conf_profile_allowed(conf_params.profile_name, g_conf_profiles)) {
         switch_log_printf(SWITCH_CHANNEL_SESSION_LOG(session), SWITCH_LOG_WARNING, "mod_mrf: conference profile not allowed: %s\n", conf_params.profile_name);
     } else if (mrf_conf_parse_uri(mrf_sess->resource_uri, &conf_params) == 0) {

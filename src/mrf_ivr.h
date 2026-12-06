@@ -30,11 +30,19 @@ typedef struct {
     int repeat_count;
 } mrf_ivr_params_t;
 
-/* 0 on success. Rejects (-1) anything but an absolute local path (optionally file://),
- * no "..", no FreeSWITCH variable/API syntax; repeat is clamped to [1, MRF_IVR_MAX_REPEAT]. */
+/* 0 on success. play= must be a RELATIVE path (resolved against sound-root by the module): segments of
+ * [A-Za-z0-9._+@,~-] separated by single '/', no "." / ".." segments, no ':' (so no schemes, no file://),
+ * no leading '/', no FreeSWITCH variable syntax. Over-long values are rejected, not truncated.
+ * repeat is clamped to [1, MRF_IVR_MAX_REPEAT]. */
 int mrf_ivr_parse_uri(const char *uri, mrf_ivr_params_t *out_params);
 
-/* Policy: 1 if play_uri (plain path or file://path) lies under root. NULL/empty root = unrestricted. */
-int mrf_ivr_path_allowed(const char *play_uri, const char *root);
+/* Join root and a relative play path into out ("<root>/<rel>"). root must be a non-empty absolute
+ * directory, rel must not start with '/'. 0 on success, -1 on bad input or if out is too small. */
+int mrf_ivr_resolve(const char *root, const char *rel, char *out, size_t out_len);
+
+/* Containment: 1 if the absolute path lies strictly under root (whole-directory match, so "/a/b-evil"
+ * is not under "/a/b"). Used on realpath() results so symlinks cannot leave the sound root.
+ * NULL/empty path or root = 0 (deny). */
+int mrf_ivr_path_allowed(const char *path, const char *root);
 
 #endif /* MRF_IVR_H */

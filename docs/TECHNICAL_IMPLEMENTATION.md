@@ -140,10 +140,14 @@ typedef struct {
 Processes URI patterns matching `sip:annc@...` and `sip:dialog@...`:
 * **Request-URI source**: the module rebuilds `sip:<sip_req_user>@<sip_req_host>;<sip_req_params>` (`destination_number`
   holds only the user part and `sip_req_uri` has no scheme or parameters).
-* **Sound root**: when `sound-root` is set in `mrf.conf`, the path must lie under that directory
-  (`mrf_ivr_path_allowed`: whole-directory match, so `/var/sounds-evil` does not match `/var/sounds`).
-* **File Path (`play=`)**: Must be an absolute local path, optionally `file://`-prefixed. Rejects other schemes, `..`,
-  whitespace and `$ { } % ' " \` ` (FreeSWITCH variable/API expansion). Over-long values are rejected, not truncated.
+* **File Path (`play=`)**: a *relative* path (`mrf_ivr_parse_uri`). Segments use `[A-Za-z0-9._+@,~-]` separated by a
+  single `/`; `.`/`..`/empty segments, a leading `/`, any `:` (so no schemes and no `file://`), `%` and FreeSWITCH
+  variable syntax (`$ { }`) are rejected. Over-long values are rejected, not truncated.
+* **Sound root**: `mrf_ivr_resolve` joins `sound-root` (from `mrf.conf`; default `SWITCH_GLOBAL_dirs.sounds_dir`) and
+  the relative path. For a file that exists, the module takes `realpath()` of both and requires the file to be strictly
+  inside the root (`mrf_ivr_path_allowed`: whole-directory match, so `/var/sounds-evil` is not inside `/var/sounds`),
+  which stops a symlink in the root from escaping it. A missing file is passed to `playback`, which reports it
+  (`MRF-Result: FAILED`).
 * **Repetition (`repeat=`)**: Parsed with `strtol` and clamped to 1-10 (default 1).
 * **Answer / pacing**: the channel is answered before playback (`answer_time` is set), `timer_name=soft` is set if unset
   so playback does not depend on inbound RTP, and the repeat loop stops on the first playback failure.

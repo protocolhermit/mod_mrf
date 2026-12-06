@@ -3,6 +3,13 @@
 All notable changes to this project are documented here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
+## [Unreleased]
+
+### Changed (breaking)
+- `play=` is now a **relative** path resolved under `sound-root` (default: FreeSWITCH's sounds directory).
+  Absolute paths and `file://` URIs are rejected. Update any Request-URI that used absolute paths.
+- A file whose real path (after following symlinks) is outside `sound-root` is rejected.
+
 ## [0.1.0] - 2026-12-06
 
 First public release.
