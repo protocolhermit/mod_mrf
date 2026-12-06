@@ -50,6 +50,10 @@ Ensure the following parameters are enabled:
     <param name="pass-callee-id" value="true"/>
     <param name="enable-compact-headers" value="false"/>
     
+    <!-- Required for charging: without "verbatim" sofia keeps only the user part of
+         P-Asserted-Identity ("alice" instead of "sip:alice@ims.example.org") -->
+    <param name="p-asserted-id-parse" value="verbatim"/>
+
     <!-- Ensure SDP AMR/AMR-WB octet-align is enforced -->
     <param name="inbound-codec-negotiation" value="generous"/>
   </settings>
@@ -67,6 +71,9 @@ Ensure the following parameters are enabled:
 Plays audio prompts to the caller.
 
 * **Format:** `sip:annc@<domain>;play=<audio_file_uri>[;repeat=<count>]`
+* **Constraints:** `play` must be an absolute local path (optionally prefixed `file://`). Other schemes
+  (`http://`, `tone_stream://`, ...), `..`, whitespace and `$ { } % ' " \` ` are rejected. `repeat` is clamped to 1-10.
+  A request that violates these is answered `404` and is not charged.
 * **Examples:**
   * Play file once:
     `sip:annc@mrf.operator.net;play=file:///var/lib/freeswitch/sounds/en/us/callie/ivy/8000/ivr-welcome.wav`
@@ -86,6 +93,8 @@ Triggers interactive voice dialogs.
 Bridges callers into multi-party audio mix rooms.
 
 * **Format:** `sip:conf=<room_id>@<domain>[;profile=<profile_name>]`
+* **Constraints:** `room_id` and `profile_name` may contain only `A-Z a-z 0-9 _ -`. Anything else
+  (for example `+pin+flags{...}`) is rejected with `404` and is not charged.
 * **Examples:**
   * Standard conference room:
     `sip:conf=room101@mrf.operator.net`

@@ -83,9 +83,8 @@ Active MRF Conferences: 0
 
 - `mrf_charging_build_event_headers(const mrf_session_t *session, mrf_charging_event_data_t *out_data)`
   Constructs key-value header arrays for custom FreeSWITCH event `mrf::charging_event` containing:
-  - `Event-Name`: `CUSTOM`
-  - `Event-Subclass`: `mrf::charging_event`
-  - `P-Asserted-Identity`
+  - (`Event-Name: CUSTOM` / `Event-Subclass: mrf::charging_event` are set by FreeSWITCH, not added again)
+  - `P-Asserted-Identity` (needs `p-asserted-id-parse=verbatim`; no fallback to From/caller-id)
   - `P-Charging-Vector-ICID`
   - `P-Charging-Vector-Orig-IOI`
   - `P-Charging-Vector-Term-IOI`

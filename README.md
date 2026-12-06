@@ -58,6 +58,10 @@ make test_mrf
 make
 ```
 
+Unit tests (`make test`) need no FreeSWITCH. The SIP integration suite (`make test-integration`, needs
+FreeSWITCH under `/usr/local/freeswitch` and `sipp`) boots a private FreeSWITCH on SIP port 5095 / ESL port 8031,
+drives announcement, conference and rejected-URI calls, and asserts on the `mrf::charging_event` captured over ESL.
+
 To clean build artifacts:
 ```bash
 make clean

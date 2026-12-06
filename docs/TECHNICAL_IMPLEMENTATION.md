@@ -116,7 +116,9 @@ typedef struct {
 
 1. **`P-Asserted-Identity` Extraction (`mrf_sip_parse_pa_identity`)**:
    * Scans string for `<` and `>` angle brackets. Extracts the enclosed URI (`sip:user@domain`).
-   * Falls back to `sip_h_From` or `caller_id_number` if the header is absent.
+   * Reads the `sip_P-Asserted-Identity` channel variable. There is deliberately **no fallback** to `From` or
+     `caller_id_number` (caller-controlled, so not billable); an absent PAI yields an empty identity.
+   * Requires `p-asserted-id-parse=verbatim` on the Sofia profile; the default keeps only the user part.
 
 2. **`P-Charging-Vector` Extraction (`mrf_sip_parse_charging_vector`)**:
    * Parses key-value pairs: `icid-value=`, `orig-ioi=`, `term-ioi=`.
@@ -132,32 +134,40 @@ typedef struct {
 ### 4.2 RFC 4240 IVR & Announcement Subsystem (`mrf_ivr.c`)
 
 Processes URI patterns matching `sip:annc@...` and `sip:dialog@...`:
-* **File Path (`play=`)**: Extracts target media file URI (e.g., `file:///tmp/welcome.wav`).
-* **Repetition (`repeat=`)**: Converts repeat parameter to integer count. Defaults to `1` if omitted or invalid.
+* **Request-URI source**: the module rebuilds `sip:<sip_req_user>@<sip_req_host>;<sip_req_params>` (`destination_number`
+  holds only the user part and `sip_req_uri` has no scheme or parameters).
+* **File Path (`play=`)**: Must be an absolute local path, optionally `file://`-prefixed. Rejects other schemes, `..`,
+  whitespace and `$ { } % ' " \` ` (FreeSWITCH variable/API expansion). Over-long values are rejected, not truncated.
+* **Repetition (`repeat=`)**: Parsed with `strtol` and clamped to 1-10 (default 1).
+* **Answer / pacing**: the channel is answered before playback (`answer_time` is set), `timer_name=soft` is set if unset
+  so playback does not depend on inbound RTP, and the repeat loop stops on the first playback failure.
+* Keys match only at a parameter boundary (`xplay=` is not `play=`).
 
 ### 4.3 3GPP TS 24.147 Conferencing Subsystem (`mrf_conference.c`)
 
 Processes conference URIs matching `sip:conf=...` or `sip:conf@...`:
-* **Room ID (`conf=`)**: Isolates target conference room identifier (e.g., `room999`).
-* **Profile Name (`profile=`)**: Parses requested audio mix profile (e.g., `ultrahd`). Defaults to `"default"`.
+* **Room ID (`conf=`)**: Isolates target conference room identifier (e.g., `room999`). Restricted to `[A-Za-z0-9_-]`
+  so callers cannot inject the conference app's `+pin+flags{...}` syntax.
+* **Profile Name (`profile=`)**: Requested audio mix profile (e.g., `ultrahd`), same character set. Defaults to `"default"`.
+  Not allowlisted: any existing conference profile can be requested.
 * **FreeSWITCH Handoff**: Formats room arguments as `room_id@profile_name` when executing FreeSWITCH's `conference` application.
 
 ### 4.4 TS 32.260 Charging & Event Telemetry (`mrf_charging.c`)
 
 Generates structured telemetry for online (Ro) / offline (Rf) charging systems:
-* Builds an array of 12 standardized event headers:
-  1. `Event-Name`: `CUSTOM`
-  2. `Event-Subclass`: `mrf::charging_event`
-  3. `P-Asserted-Identity`: Verified user identity
-  4. `P-Charging-Vector-ICID`: IMS Charging Identifier
-  5. `P-Charging-Vector-Orig-IOI`: Originating IOI
-  6. `P-Charging-Vector-Term-IOI`: Terminating IOI
-  7. `MRF-Service-Type`: `IVR` or `CONFERENCE`
-  8. `MRF-Resource-URI`: Full Request-URI
-  9. `MRF-Audio-Codec`: Negotiated codec (`AMR-WB`, `AMR`, `PCMU`)
-  10. `MRF-Start-Time`: Start epoch timestamp
-  11. `MRF-End-Time`: End epoch timestamp
-  12. `MRF-Duration-Sec`: Total session duration integer
+* Builds an array of 10 event headers (`Event-Name: CUSTOM` and `Event-Subclass: mrf::charging_event` are set by
+  FreeSWITCH itself and are not added again):
+  1. `P-Asserted-Identity`: Asserted identity (empty if the INVITE had none)
+  2. `P-Charging-Vector-ICID`: IMS Charging Identifier
+  3. `P-Charging-Vector-Orig-IOI`: Originating IOI
+  4. `P-Charging-Vector-Term-IOI`: Terminating IOI
+  5. `MRF-Service-Type`: `IVR` or `CONFERENCE`
+  6. `MRF-Resource-URI`: Full Request-URI
+  7. `MRF-Audio-Codec`: Negotiated codec (`AMR-WB`, `AMR`, `PCMU`)
+  8. `MRF-Start-Time`: Start epoch timestamp (microseconds)
+  9. `MRF-End-Time`: End epoch timestamp (microseconds)
+  10. `MRF-Duration-Sec`: Total session duration integer
+* No event is emitted when the Request-URI is not recognised or fails validation.
 * Dispatches event into FreeSWITCH event bus using `switch_event_create_subclass()` and `switch_event_fire()`.
 
 ---

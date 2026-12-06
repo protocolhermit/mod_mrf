@@ -36,6 +36,9 @@ make test_mrf
 ./test_mrf
 ```
 
+For an end-to-end check against a real FreeSWITCH (SIP calls via `sipp`, charging events over ESL), run
+`make test-integration` after `make`. It uses its own module directory and ports and does not touch the installed module.
+
 #### Expected Output:
 ```
 === Running mod_mrf SIP/SDP Unit Tests ===
