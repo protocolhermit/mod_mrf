@@ -41,8 +41,8 @@ To route incoming IMS SIP calls to `mod_mrf`, configure your FreeSWITCH dialplan
 | Command | Description | Example Output |
 | :--- | :--- | :--- |
 | `mrf status` | Reports operational status and 3GPP release version of `mod_mrf`. | `+OK mod_mrf Release 19 (MRFC/MRFP Integrated) Active` |
-| `mrf sessions` | Displays count of active MRF sessions currently handled by the module. | `Active MRF Sessions: 0` |
-| `mrf conf list` | Displays active multi-party MRF conference bridges. | `Active MRF Conferences: 0` |
+| `mrf sessions` | Displays live MRF sessions, by service type. | `Active MRF Sessions: 2 (IVR: 1, Conference: 1)` |
+| `mrf conf list` | Displays live MRF conference sessions (callers, not rooms). | `Active MRF Conference Sessions: 1` |
 
 ### CLI Usage Example
 ```bash
@@ -50,10 +50,10 @@ freeswitch@localhost> mrf status
 +OK mod_mrf Release 19 (MRFC/MRFP Integrated) Active
 
 freeswitch@localhost> mrf sessions
-Active MRF Sessions: 0
+Active MRF Sessions: 2 (IVR: 1, Conference: 1)
 
 freeswitch@localhost> mrf conf list
-Active MRF Conferences: 0
+Active MRF Conference Sessions: 1
 ```
 
 ---
