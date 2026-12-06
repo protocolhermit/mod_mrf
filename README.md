@@ -1,68 +1,152 @@
-# mod_mrf: Integrated 3GPP Media Resource Function (MRFC/MRFP)
+# mod_mrf
 
-`mod_mrf` is a custom FreeSWITCH module implementing an integrated 3GPP Release 19 MRF.
+An integrated IMS **Media Resource Function** (MRFC + MRFP) for [FreeSWITCH](https://freeswitch.org/),
+implemented as a loadable module. It answers calls arriving on the Mr/Mr' interface from an S-CSCF or
+application server, plays announcements or bridges callers into conferences, and emits per-session
+charging events for an external billing system.
 
-## Key Features
-- **3GPP TS 24.229:** Parsed `P-Asserted-Identity` and `P-Charging-Vector` (ICID, Orig-IOI, Term-IOI).
-- **3GPP TS 26.114:** SDP AMR/AMR-WB `octet-align=1` and `mode-set` verification.
-- **RFC 4240 / RFC 5552:** IVR and Announcement URI resolution (`sip:annc@...`, `sip:dialog@...`).
-- **3GPP TS 24.147:** Multi-party conference bridging (`sip:conf=...`).
-- **3GPP TS 32.260:** Custom charging telemetry event generation (`mrf::charging_event`).
+[![License: GPL v3+](https://img.shields.io/badge/license-GPL--3.0--or--later-blue.svg)](LICENSE)
 
-## Architecture Overview
-`mod_mrf` integrates both the Media Resource Function Controller (MRFC) signaling logic and Media Resource Function Processor (MRFP) media stream control inside FreeSWITCH.
+## Features
 
-```
-                    +------------------------------------+
-                    |        3GPP IMS Core Network       |
-                    +------------------------------------+
-                                      |
-                                  SIP / SDP
-                                      v
-                    +------------------------------------+
-                    |        FreeSWITCH Core             |
-                    +------------------------------------+
-                                      |
-                                      v
-                    +------------------------------------+
-                    |              mod_mrf               |
-                    |  +------------------------------+  |
-                    |  | SIP/SDP Parser (TS 24.229)   |  |
-                    |  +------------------------------+  |
-                    |  | IVR Engine (RFC 4240/5552)   |  |
-                    |  +------------------------------+  |
-                    |  | Conf Engine (TS 24.147)      |  |
-                    |  +------------------------------+  |
-                    |  | Charging Engine (TS 32.260)  |  |
-                    |  +------------------------------+  |
-                    +------------------------------------+
-```
+| Area | What it does | Reference |
+|---|---|---|
+| Announcements | `sip:annc@…;play=<file>[;repeat=n]` plays a local sound file, answered before playback | RFC 4240, RFC 5552 |
+| Conferencing | `sip:conf=<room>@…[;profile=<p>]` joins a FreeSWITCH conference | 3GPP TS 24.147 |
+| IMS headers | Reads `P-Asserted-Identity` and `P-Charging-Vector` (ICID, orig/term IOI) | 3GPP TS 24.229 |
+| SDP | Selects AMR-WB / AMR / first offered codec, `octet-align`, `mode-set` | 3GPP TS 26.114 |
+| Charging | `mrf::charging_event` custom events: `START`, periodic `INTERIM`, `STOP` | 3GPP TS 32.260 (event data only) |
+| Policy | Request-URI validation, optional `sound-root` and conference-profile allowlists | – |
+| CLI | `mrf status`, `mrf sessions`, `mrf conf list` | – |
 
-## Source Code Organization
-- `src/mod_mrf.h` / `src/mod_mrf.c`: FreeSWITCH module entry points, CLI command interfaces (`mrf`), and dialplan application (`mrf_exec`).
-- `src/mrf_sip.h` / `src/mrf_sip.c`: SIP header parsing (`P-Asserted-Identity`, `P-Charging-Vector`) and SDP AMR/AMR-WB validation.
-- `src/mrf_ivr.h` / `src/mrf_ivr.c`: RFC 4240/5552 URI parsing for announcement (`sip:annc@`) and IVR dialog services (`sip:dialog@`).
-- `src/mrf_conference.h` / `src/mrf_conference.c`: 3GPP TS 24.147 conference URI parsing (`sip:conf=`).
-- `src/mrf_charging.h` / `src/mrf_charging.c`: 3GPP TS 32.260 charging telemetry event data building (`mrf::charging_event`).
-- `tests/test_mrf.c`: Standalone test suite verifying SIP header parsing, SDP AMR verification, URI resolution, and charging telemetry event creation.
+`sip:dialog@…` is handled like an announcement (file playback); VoiceXML dialogs are **not** interpreted.
 
-## Documentation (Diátaxis Framework)
-- 📘 [**Technical Architecture & Implementation Specification**](docs/TECHNICAL_IMPLEMENTATION.md) — Technical deep-dive, C component breakdown, memory structures, and sequence diagrams.
-- 📗 [**User & Configuration Guide**](docs/USER_GUIDE.md) — FreeSWITCH XML dialplan configuration, Sofia SIP profile integration, Request-URI formats, CLI API reference, and ESL charging telemetry events.
-- 📙 [**Deployment & Installation Guide**](docs/DEPLOYMENT.md) — Prerequisites, step-by-step compilation, unit test execution, shared library installation, and troubleshooting recipes.
+## Requirements
 
-## Building & Testing
+- FreeSWITCH 1.10.x with development headers (`pkg-config freeswitch`), including `mod_sofia`,
+  `mod_dptools`, `mod_conference` and `mod_sndfile`
+- GCC/Clang, GNU make, libtool
+- For the integration tests only: `sipp` and `python3`
+
+## Build and install
+
 ```bash
-make test_mrf
-./test_mrf
-make
+make                 # builds mod_mrf.la / .libs/mod_mrf.so
+sudo make install    # installs into the FreeSWITCH module directory
 ```
 
-Unit tests (`make test`) need no FreeSWITCH. The SIP integration suite (`make test-integration`, needs
-FreeSWITCH under `/usr/local/freeswitch` and `sipp`) boots a private FreeSWITCH on SIP port 5095 / ESL port 8031,
-drives announcement, conference and rejected-URI calls, and asserts on the `mrf::charging_event` captured over ESL.
+If FreeSWITCH is not under `/usr/local/freeswitch`, set `PKG_CONFIG_PATH` and `FREESWITCH_INCLUDES`
+(see the [Makefile](Makefile)). Load the module in `modules.conf.xml`:
 
-To clean build artifacts:
+```xml
+<load module="mod_mrf"/>
+```
+
+## Quick configuration
+
+1. **Route Mr calls to the module** (dialplan):
+
+   ```xml
+   <extension name="3gpp_mrf_routing">
+     <condition field="destination_number" expression="^(annc|dialog|conf.*)$">
+       <action application="mrf_exec"/>
+       <action application="respond" data="404"/>  <!-- reached only when the request was rejected -->
+     </condition>
+   </extension>
+   ```
+
+2. **Keep the full asserted identity** on the Sofia profile that receives the calls. Without it Sofia
+   keeps only the user part, and the charged identity is wrong:
+
+   ```xml
+   <param name="p-asserted-id-parse" value="verbatim"/>
+   ```
+
+3. **(Recommended) restrict what callers can request** in `autoload_configs/mrf.conf.xml`:
+
+   ```xml
+   <configuration name="mrf.conf" description="mod_mrf">
+     <settings>
+       <param name="sound-root" value="/var/lib/freeswitch/sounds"/>
+       <param name="conference-profiles" value="default"/>
+       <param name="interim-interval" value="60"/>   <!-- seconds; 0 disables INTERIM events -->
+     </settings>
+   </configuration>
+   ```
+
+   With no `mrf.conf`, any validated path and any existing conference profile can be requested.
+
+Full details: [User & Configuration Guide](docs/USER_GUIDE.md).
+
+## Request-URI formats
+
+| Service | URI | Constraints |
+|---|---|---|
+| Announcement | `sip:annc@mrf.example.net;play=/var/lib/freeswitch/sounds/welcome.wav;repeat=3` | `play` is an absolute local path (optional `file://`); no `..`, no other schemes, no `$ { }`; `repeat` is clamped to 1–10 |
+| Conference | `sip:conf=room101@mrf.example.net;profile=ultrahd` | room and profile `[A-Za-z0-9_-]` only |
+
+Anything else, or anything outside the `mrf.conf` policy, is answered `404` and is **not** charged.
+
+## Charging events
+
+Subscribe with `fs_cli`: `/events plain CUSTOM mrf::charging_event` (or any ESL client).
+
+| Header | Meaning |
+|---|---|
+| `P-Asserted-Identity` | Asserted identity; empty if the INVITE had none (no fallback to `From`) |
+| `P-Charging-Vector-ICID` / `-Orig-IOI` / `-Term-IOI` | From `P-Charging-Vector`; a local ICID is generated when absent |
+| `MRF-Service-Type` | `IVR` or `CONFERENCE` |
+| `MRF-Resource-URI` | Full Request-URI |
+| `MRF-Audio-Codec` | Codec chosen from the **offered** SDP |
+| `MRF-Start-Time` / `MRF-End-Time` | Microsecond timestamps |
+| `MRF-Duration-Sec` | Whole seconds so far (floored) |
+| `MRF-Result` | `OK`, or `FAILED` (answer, playback or conference application failed) |
+| `MRF-Event-Type` | `START` when answered, `INTERIM` every `interim-interval` s, `STOP` at the end |
+
+The module only produces events; mapping them to Ro/Rf is left to your billing integration.
+
+## CLI
+
+```
+fs_cli> mrf status
+fs_cli> mrf sessions       # Active MRF Sessions: 2 (IVR: 1, Conference: 1)
+fs_cli> mrf conf list      # Active MRF Conference Sessions: 1
+```
+
+## Testing
+
 ```bash
-make clean
+make test              # unit tests, no FreeSWITCH needed
+make test-integration  # boots a private FreeSWITCH + sipp (SIP 5095, ESL 8031)
 ```
+
+The integration suite drives announcement, conference and rejected-URI calls and asserts on the SIP
+responses, the log, the `mrf` CLI and the captured charging events. It uses its own module directory
+and ports and never touches an installed module.
+
+## Known limitations
+
+- `MRF-Audio-Codec` reports the offered codec, not the finally negotiated one.
+- `MRF-Duration-Sec` is floored to whole seconds; rounding policy belongs to the billing system.
+- Only file playback is implemented for announcements/dialogs (no VoiceXML, no DTMF collection).
+- Policy is read when the module loads; reload the module to apply `mrf.conf` changes.
+
+## Project layout
+
+```
+src/        module sources (mod_mrf.c entry points; mrf_sip, mrf_ivr, mrf_conference, mrf_charging)
+tests/      unit tests (test_mrf.c) and the sipp/ESL integration suite
+docs/       user guide, deployment guide, technical implementation notes
+```
+
+## Documentation
+
+- [User & Configuration Guide](docs/USER_GUIDE.md): dialplan, Sofia profile, `mrf.conf`, URI formats, CLI, events
+- [Deployment & Installation Guide](docs/DEPLOYMENT.md): prerequisites, build, install, troubleshooting
+- [Technical Implementation](docs/TECHNICAL_IMPLEMENTATION.md): components, data structures, sequence diagrams
+- [Specification notes](docs/mrf.md): standards coverage
+- [Changelog](CHANGELOG.md) · [Contributing](CONTRIBUTING.md) · [Security policy](SECURITY.md)
+
+## License
+
+GPL-3.0-or-later, see [LICENSE](LICENSE). Copyright (C) 2026 Protocol Hermit.

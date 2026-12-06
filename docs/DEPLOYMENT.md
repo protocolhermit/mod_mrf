@@ -47,8 +47,18 @@ PASS: test_charging_vector_parsing
 PASS: test_sdp_amr_validation
 PASS: test_ivr_uri_parsing
 PASS: test_conf_uri_parsing
-DEBUG: Emitted mrf::charging_event charging event for ICID: icid-12345
+DEBUG: Emitted STOP mrf::charging_event charging event for ICID: icid-12345
 PASS: test_charging_event_building
+PASS: test_ivr_rejects_bad_play
+PASS: test_ivr_repeat_capped
+PASS: test_ivr_key_boundary_and_overflow
+PASS: test_conf_rejects_flag_injection
+PASS: test_conf_default_room
+PASS: test_sip_null_and_truncation
+PASS: test_req_uri_builder
+PASS: test_sdp_parsing_is_structural
+PASS: test_charging_vector_edge_cases
+PASS: test_policy_allowlists
 ALL SIP/SDP TESTS PASSED.
 ```
 
