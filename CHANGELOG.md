@@ -12,6 +12,11 @@ All notable changes to this project are documented here. The format follows
 - Files whose real path (after following symlinks) is outside `sound-root` are rejected.
 - `play=` is percent-decoded once before validation (`%` must be sent as `%25`).
 
+### Documentation
+- Added the requirement to restrict the Mr Sofia profile with a FreeSWITCH ACL (default deny, only legitimate IMS
+  nodes) to the README, user guide (§3.1), deployment guide and security policy. The integration suite now proves the
+  ACL works (a profile with an empty allow-list answers `403`, requests are not charged, `acl` API checks).
+
 ### Added
 - Other `scheme://` values (`tone_stream://`, `local_stream://`, `http://`, ...) are passed to `playback`; the new
   optional `play-schemes` setting in `mrf.conf` restricts which schemes are allowed. They are not confined to

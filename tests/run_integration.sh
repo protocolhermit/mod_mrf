@@ -47,7 +47,7 @@ $FS_CLI -x "mrf status" 2>/dev/null | grep -q "mod_mrf" || { echo "FAIL: FreeSWI
 # run <name> <scenario> <uri> <must-match-regex> [must-NOT-match-regex]
 run() {
   local name=$1 scen=$2 uri=$3 want=$4 deny=${5:-} start; start=$(wc -l <$LOG)
-  if timeout 25 sipp -sf "$DIR/sipp/$scen.xml" -key uri "$uri" -p 5096 -m 1 -nd -i 127.0.0.1 127.0.0.1:5095 >$BASE/sipp_$name.out 2>&1; then ok=1; else ok=0; fi
+  if timeout 25 sipp -sf "$DIR/sipp/$scen.xml" -key uri "$uri" -p 5096 -m 1 -nd -i 127.0.0.1 127.0.0.1:${PORT:-5095} >$BASE/sipp_$name.out 2>&1; then ok=1; else ok=0; fi
   sleep 1
   local seg; seg=$(tail -n +$((start+1)) $LOG)
   if [ $ok = 1 ] && grep -qE "$want" <<<"$seg" && { [ -z "$deny" ] || ! grep -qE "$deny" <<<"$seg"; }; then
@@ -87,6 +87,10 @@ run annc_scheme_denied uac_reject "sip:annc@mrf.test;play=http://evil.test/x.wav
 [ "$(wc -l <$EVENTS)" = "$N3" ] && { PASS=$((PASS+1)); echo "PASS: scheme_denied_no_charging"; } || { FAIL=$((FAIL+1)); echo "FAIL: scheme_denied_no_charging"; }
 # file://<absolute> is accepted only inside sound-root
 run annc_file_abs   uac_annc   "sip:annc@mrf.test;play=file://$PLAYFULL"      "Dispatching IVR playback file=$PLAYFULL repeat=1"
+# ACL: the "ims_core" list (applied to the mr profile) lets 127.0.0.1 through; the "nobody" list refuses everything
+NA=$(wc -l <$EVENTS)
+PORT=5097 run acl_denied uac_forbidden "sip:annc@mrf.test;play=ok.wav" "Rejected by acl" "Dispatching IVR"
+[ "$(wc -l <$EVENTS)" = "$NA" ] && { PASS=$((PASS+1)); echo "PASS: acl_denied_no_charging"; } || { FAIL=$((FAIL+1)); echo "FAIL: acl_denied_no_charging"; }
 N0=$(wc -l <$EVENTS)
 run annc_file_abs_outside uac_reject "sip:annc@mrf.test;play=file:///etc/hostname" "not allowed" "Dispatching IVR"
 run annc_traversal  uac_reject "sip:annc@mrf.test;play=../etc/passwd"   "Unrecognized MRF Request-URI" "Dispatching IVR"
@@ -120,6 +124,9 @@ sleep 1
 api_check api_sessions_live "$($FS_CLI -x 'mrf sessions')" "Active MRF Sessions: 1 .*Conference: 1"
 api_check api_conf_live     "$($FS_CLI -x 'mrf conf list')" "Active MRF Conference Sessions: 1"
 api_check api_start_event_live "$(grep -c '"MRF-Event-Type": \["START"\]' $EVENTS)" "^[1-9]"
+api_check acl_list_allows   "$($FS_CLI -x 'acl 127.0.0.1 ims_core')" "^true"
+api_check acl_list_denies   "$($FS_CLI -x 'acl 10.9.9.9 ims_core')" "^false"
+api_check acl_nobody_denies "$($FS_CLI -x 'acl 127.0.0.1 nobody')" "^false"
 api_check api_status        "$($FS_CLI -x 'mrf status')" "^\+OK mod_mrf"
 api_check api_unknown       "$($FS_CLI -x 'mrf bogus')" "^-ERR"
 wait $APIP; sleep 1

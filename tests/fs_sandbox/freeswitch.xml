@@ -32,6 +32,16 @@
         <param name="password" value="ClueCon"/>
       </settings>
     </configuration>
+    <configuration name="acl.conf" description="Network Lists">
+      <network-lists>
+        <!-- the IMS core elements allowed to send requests to the MRF -->
+        <list name="ims_core" default="deny">
+          <node type="allow" cidr="127.0.0.1/32"/>
+        </list>
+        <!-- allows nobody: used to prove that an ACL really blocks requests -->
+        <list name="nobody" default="deny"/>
+      </network-lists>
+    </configuration>
     <configuration name="sofia.conf" description="SIP">
       <profiles>
         <profile name="mr">
@@ -42,8 +52,20 @@
             <param name="context" value="mr"/>
             <param name="dialplan" value="XML"/>
             <param name="auth-calls" value="false"/>
+            <param name="apply-inbound-acl" value="ims_core"/>
             <param name="p-asserted-id-parse" value="verbatim"/>
             <param name="inbound-codec-prefs" value="PCMU"/>
+          </settings>
+        </profile>
+        <profile name="mr_denied">
+          <settings>
+            <param name="sip-ip" value="127.0.0.1"/>
+            <param name="sip-port" value="5097"/>
+            <param name="rtp-ip" value="127.0.0.1"/>
+            <param name="context" value="mr"/>
+            <param name="dialplan" value="XML"/>
+            <param name="auth-calls" value="false"/>
+            <param name="apply-inbound-acl" value="nobody"/>
           </settings>
         </profile>
       </profiles>

@@ -22,7 +22,13 @@ user-influenced content. mod_mrf therefore:
 - bounds `repeat=` (1-10);
 - does not charge rejected requests and never bills a caller-controlled identity (no `From` fallback).
 
-Deployment advice: only expose the Mr profile to trusted IMS elements, set `sound-root` to a
+**Access control is not built into the module.** mod_mrf does not authenticate callers; it relies on FreeSWITCH
+to decide who may send requests. When you run it as an MRF you **must** add a FreeSWITCH ACL
+(`apply-inbound-acl` on the Mr Sofia profile, list with `default="deny"`) that allows only your legitimate IMS
+nodes (S-CSCF, IBCF, application servers), and firewall the SIP port as well. See
+[docs/USER_GUIDE.md §3.1](docs/USER_GUIDE.md#31-restrict-who-may-send-requests-acl-required).
+
+Deployment advice: only expose the Mr profile to trusted IMS elements (ACL + firewall), set `sound-root` to a
 directory holding only announcement files, set `play-schemes` and `conference-profiles`, and keep `p-asserted-id-parse=verbatim` on that profile.
 
 ## Supported versions

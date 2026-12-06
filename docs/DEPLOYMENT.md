@@ -135,6 +135,40 @@ fs_cli -x "mrf status"
 
 ---
 
+## 4a. Restrict Access with a FreeSWITCH ACL (required)
+
+Before sending traffic to the module, allow **only legitimate IMS nodes** to reach the Mr profile. The MRF does not
+authenticate callers, so the ACL is the access control.
+
+```xml
+<!-- conf/autoload_configs/acl.conf.xml -->
+<configuration name="acl.conf" description="Network Lists">
+  <network-lists>
+    <list name="ims_core" default="deny">
+      <node type="allow" cidr="10.20.0.10/32"/>   <!-- S-CSCF -->
+      <node type="allow" cidr="10.20.0.20/32"/>   <!-- application server -->
+    </list>
+  </network-lists>
+</configuration>
+```
+
+```xml
+<!-- on the Sofia profile that receives Mr calls -->
+<param name="apply-inbound-acl" value="ims_core"/>
+```
+
+```
+fs_cli> reloadacl
+fs_cli> acl 10.20.0.10 ims_core      # expect: true
+fs_cli> acl 192.0.2.99 ims_core      # expect: false
+```
+
+Restart the profile (`sofia profile <name> restart`) after adding `apply-inbound-acl`. A request from a non-listed
+address is answered `403 Forbidden` and logged as `Rejected by acl`. Also firewall the SIP port. See the
+[User Guide, section 3.1](USER_GUIDE.md#31-restrict-who-may-send-requests-acl-required).
+
+---
+
 ## 5. Troubleshooting & Diagnostics
 
 | Symptom | Cause | Solution |
@@ -142,4 +176,5 @@ fs_cli -x "mrf status"
 | `error: unknown type name 'size_t'` during build | Missing `<stddef.h>` include | Ensure `#include <stddef.h>` is present in header files. |
 | `Cannot open shared object file` on `load mod_mrf` | `mod_mrf.so` placed in incorrect directory | Verify module path using `fs_cli -x "global_getvar mod_dir"`. |
 | `mrf_exec` not executed on incoming call | Missing dialplan rule | Ensure `00_mrf.xml` dialplan rule matches `destination_number`. |
+| Every call gets `403 Forbidden`, log shows `Rejected by acl` | The sending node is not in the ACL applied by `apply-inbound-acl` | Add its address to the list, `reloadacl`, check with `acl <ip> <list>`. |
 | Charging events not received on ESL | ESL client not subscribed to subclass | Run `/events plain CUSTOM mrf::charging_event` in ESL client. |

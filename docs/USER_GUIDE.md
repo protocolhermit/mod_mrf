@@ -60,6 +60,50 @@ Ensure the following parameters are enabled:
 </profile>
 ```
 
+### 3.1 Restrict who may send requests (ACL): required
+
+> **mod_mrf must only be reachable by the IMS nodes that are allowed to use it.** Anything that can send an
+> INVITE to the Mr profile can ask the MRF to play files or URLs and to open conferences, and those requests are
+> charged to the identity in the INVITE. The MRF does not authenticate callers (`auth-calls` is normally `false` on a
+> trusted Mr interface), so the **FreeSWITCH ACL is the access control**. Add one before putting the module in service.
+
+1. Define a network list containing only your legitimate nodes (S-CSCF, IBCF, application servers) with
+   `default="deny"`, and apply it to the Sofia profile that handles Mr calls:
+
+   ```xml
+   <!-- conf/autoload_configs/acl.conf.xml -->
+   <configuration name="acl.conf" description="Network Lists">
+     <network-lists>
+       <list name="ims_core" default="deny">
+         <node type="allow" cidr="10.20.0.10/32"/>   <!-- S-CSCF -->
+         <node type="allow" cidr="10.20.0.20/32"/>   <!-- application server -->
+       </list>
+     </network-lists>
+   </configuration>
+   ```
+
+   ```xml
+   <!-- on the Sofia profile that receives Mr calls -->
+   <param name="apply-inbound-acl" value="ims_core"/>
+   ```
+
+   Requests from any other address are refused with `403 Forbidden` and logged as
+   `IP <addr> Rejected by acl "ims_core"`; they never reach the dialplan or `mrf_exec`.
+2. Reload and check the list from `fs_cli` (`acl <ip> <list>` prints `true` or `false`):
+
+   ```
+   fs_cli> reloadacl
+   fs_cli> acl 10.20.0.10 ims_core     # true  (S-CSCF)
+   fs_cli> acl 192.0.2.99 ims_core     # false (anything else)
+   ```
+   then restart the profile (`sofia profile <name> restart`) so it picks up `apply-inbound-acl`.
+3. Layer it: also restrict the SIP port at the network level (firewall / security group / IPsec or TLS between
+   the nodes), and keep the Mr profile on its own interface or port. An ACL only checks the source IP, so it is not
+   a substitute for network-level protection against spoofing. It does not cover RTP, which is limited by the
+   SDP exchange and your firewall rules.
+4. Keep the `mrf.conf` policy (`sound-root`, `play-schemes`, `conference-profiles`) as the second line of defence for
+   what an allowed node may request.
+
 ---
 
 ## 4. Service Request URI Formats & Examples

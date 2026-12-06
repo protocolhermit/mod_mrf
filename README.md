@@ -55,14 +55,30 @@ If FreeSWITCH is not under `/usr/local/freeswitch`, set `PKG_CONFIG_PATH` and `F
    </extension>
    ```
 
-2. **Keep the full asserted identity** on the Sofia profile that receives the calls. Without it Sofia
+2. **Allow only your IMS nodes to reach the MRF.** The module does not authenticate callers, so apply a
+   FreeSWITCH ACL (default deny) to the Sofia profile that receives Mr calls. Without it, anyone who can reach the
+   SIP port can request playback and conferences that are charged to the identity in their INVITE:
+
+   ```xml
+   <!-- conf/autoload_configs/acl.conf.xml -->
+   <list name="ims_core" default="deny">
+     <node type="allow" cidr="10.20.0.10/32"/>   <!-- S-CSCF / application server -->
+   </list>
+   <!-- on the Mr Sofia profile -->
+   <param name="apply-inbound-acl" value="ims_core"/>
+   ```
+
+   Verify with `fs_cli -x "acl 10.20.0.10 ims_core"` (`true`) and a non-listed address (`false`); also firewall
+   the SIP port. Details: [User Guide §3.1](docs/USER_GUIDE.md#31-restrict-who-may-send-requests-acl-required).
+
+3. **Keep the full asserted identity** on the Sofia profile that receives the calls. Without it Sofia
    keeps only the user part, and the charged identity is wrong:
 
    ```xml
    <param name="p-asserted-id-parse" value="verbatim"/>
    ```
 
-3. **(Recommended) set the sound root and restrict what callers can request** in `autoload_configs/mrf.conf.xml`:
+4. **(Recommended) set the sound root and restrict what callers can request** in `autoload_configs/mrf.conf.xml`:
 
    ```xml
    <configuration name="mrf.conf" description="mod_mrf">
