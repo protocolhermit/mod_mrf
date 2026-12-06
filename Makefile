@@ -27,3 +27,11 @@ clean:
 	rm -f test_mrf
 
 .PHONY: all install clean
+
+test: test_mrf
+	./test_mrf
+
+test-integration: all
+	tests/run_integration.sh
+
+.PHONY: test test-integration

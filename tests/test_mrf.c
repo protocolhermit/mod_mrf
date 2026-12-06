@@ -70,13 +70,99 @@ void test_charging_event_building(void) {
     mrf_charging_event_data_t event_data;
     int res = mrf_charging_build_event_headers(&session, &event_data);
     assert(res == 0);
-    assert(event_data.header_count == 12);
-    assert(strcmp(event_data.headers[1].header_value, MRF_EVENT_CHARGING) == 0);
-    assert(strcmp(event_data.headers[3].header_value, "icid-12345") == 0);
+    assert(event_data.header_count == 10);
+    /* FreeSWITCH sets Event-Name/Event-Subclass itself; adding them again duplicates the header */
+    for (size_t i = 0; i < event_data.header_count; i++) {
+        assert(strcmp(event_data.headers[i].header_name, "Event-Name") != 0);
+        assert(strcmp(event_data.headers[i].header_name, "Event-Subclass") != 0);
+    }
+    assert(strcmp(event_data.headers[0].header_name, "P-Asserted-Identity") == 0);
+    assert(strcmp(event_data.headers[1].header_value, "icid-12345") == 0);
 
     int emit_res = mrf_charging_emit_event(&session);
     assert(emit_res == 0);
     printf("PASS: test_charging_event_building\n");
+}
+
+
+/* ---- negative / security tests ---- */
+static int ivr(const char *u, mrf_ivr_params_t *p) { return mrf_ivr_parse_uri(u, p); }
+static int conf(const char *u, mrf_conf_params_t *p) { return mrf_conf_parse_uri(u, p); }
+
+void test_ivr_rejects_bad_play(void) {
+    mrf_ivr_params_t p;
+    assert(ivr("sip:annc@mrf.net;play=http://evil/x.wav", &p) != 0);       /* remote scheme / SSRF */
+    assert(ivr("sip:annc@mrf.net;play=tone_stream://%(1000,0,350)", &p) != 0);
+    assert(ivr("sip:annc@mrf.net;play=/var/../etc/passwd", &p) != 0);       /* traversal */
+    assert(ivr("sip:annc@mrf.net;play=relative.wav", &p) != 0);             /* not absolute */
+    assert(ivr("sip:annc@mrf.net;play=/tmp/${system id}.wav", &p) != 0);    /* var expansion */
+    assert(ivr("sip:annc@mrf.net;play=", &p) != 0);                         /* empty */
+    assert(ivr("sip:annc@mrf.net", &p) != 0);                               /* missing */
+    printf("PASS: test_ivr_rejects_bad_play\n");
+}
+
+void test_ivr_repeat_capped(void) {
+    mrf_ivr_params_t p;
+    assert(ivr("sip:annc@mrf.net;play=/tmp/a.wav;repeat=2000000000", &p) == 0);
+    assert(p.repeat_count == MRF_IVR_MAX_REPEAT);
+    assert(ivr("sip:annc@mrf.net;play=/tmp/a.wav;repeat=99999999999999999999", &p) == 0);
+    assert(p.repeat_count == MRF_IVR_MAX_REPEAT);
+    assert(ivr("sip:annc@mrf.net;play=/tmp/a.wav;repeat=-5", &p) == 0);
+    assert(p.repeat_count == 1);
+    printf("PASS: test_ivr_repeat_capped\n");
+}
+
+void test_ivr_key_boundary_and_overflow(void) {
+    mrf_ivr_params_t p;
+    assert(ivr("sip:annc@mrf.net;xplay=/tmp/a.wav", &p) != 0);              /* xplay= is not play= */
+    char big[600] = "sip:annc@mrf.net;play=/";
+    memset(big + strlen(big), 'a', 400);
+    assert(ivr(big, &p) != 0);                                              /* too long: reject, don't truncate */
+    assert(ivr("garbage", &p) != 0);
+    assert(ivr(NULL, &p) != 0);
+    printf("PASS: test_ivr_key_boundary_and_overflow\n");
+}
+
+void test_conf_rejects_flag_injection(void) {
+    mrf_conf_params_t p;
+    assert(conf("sip:conf=room+1234+flags{moderator}@mrf.net", &p) != 0);   /* PIN/flags via room */
+    assert(conf("sip:conf=room1@mrf.net;profile=a+flags{moderator}", &p) != 0);
+    assert(conf("sip:conf=room1@mrf.net;profile=bad name", &p) != 0);
+    assert(conf("sip:conf=${x}@mrf.net", &p) != 0);
+    assert(conf("sip:conf=@mrf.net", &p) != 0);                             /* empty room */
+    assert(conf("sip:x@mrf.net;myconf=room1", &p) != 0);                    /* key boundary */
+    printf("PASS: test_conf_rejects_flag_injection\n");
+}
+
+void test_conf_default_room(void) {
+    mrf_conf_params_t p;
+    assert(conf("sip:conf@mrf.net", &p) == 0);
+    assert(strcmp(p.room_id, "default_room") == 0);
+    assert(strcmp(p.profile_name, "default") == 0);
+    assert(conf(NULL, &p) != 0);
+    printf("PASS: test_conf_default_room\n");
+}
+
+void test_sip_null_and_truncation(void) {
+    char id[8];
+    assert(mrf_sip_parse_pa_identity(NULL, id, sizeof(id)) != 0);
+    assert(mrf_sip_parse_pa_identity("<sip:verylongidentity@x>", id, sizeof(id)) == 0);
+    assert(strlen(id) == 7);
+    char icid[8] = "x", o[8], t[8];
+    assert(mrf_sip_parse_charging_vector("icid-value=averyveryverylongvalue", icid, sizeof(icid), o, sizeof(o), t, sizeof(t)) == 0);
+    assert(strlen(icid) == 7 && o[0] == '\0' && t[0] == '\0');
+    printf("PASS: test_sip_null_and_truncation\n");
+}
+
+void test_req_uri_builder(void) {
+    char out[256];
+    assert(mrf_sip_build_req_uri("annc", "mrf.net", "play=/tmp/a.wav;repeat=2", out, sizeof(out)) == 0);
+    assert(strcmp(out, "sip:annc@mrf.net;play=/tmp/a.wav;repeat=2") == 0);
+    assert(mrf_sip_build_req_uri("conf", "mrf.net", NULL, out, sizeof(out)) == 0);
+    assert(strcmp(out, "sip:conf@mrf.net") == 0);
+    assert(mrf_sip_build_req_uri(NULL, "mrf.net", NULL, out, sizeof(out)) != 0);
+    assert(mrf_sip_build_req_uri("annc", "mrf.net", "play=/tmp/a.wav", out, 10) != 0);   /* too small */
+    printf("PASS: test_req_uri_builder\n");
 }
 
 int main(void) {
@@ -87,6 +173,13 @@ int main(void) {
     test_ivr_uri_parsing(); fflush(stdout);
     test_conf_uri_parsing(); fflush(stdout);
     test_charging_event_building(); fflush(stdout);
+    test_ivr_rejects_bad_play(); fflush(stdout);
+    test_ivr_repeat_capped(); fflush(stdout);
+    test_ivr_key_boundary_and_overflow(); fflush(stdout);
+    test_conf_rejects_flag_injection(); fflush(stdout);
+    test_conf_default_room(); fflush(stdout);
+    test_sip_null_and_truncation(); fflush(stdout);
+    test_req_uri_builder(); fflush(stdout);
     printf("ALL SIP/SDP TESTS PASSED.\n"); fflush(stdout);
     return 0;
 }

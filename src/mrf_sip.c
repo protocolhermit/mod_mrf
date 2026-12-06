@@ -96,3 +96,27 @@ int mrf_sip_validate_sdp_amr(const char *sdp_body, mrf_codec_params_t *out_param
 
     return 0;
 }
+
+int mrf_sip_build_req_uri(const char *user, const char *host, const char *params, char *out, size_t out_len) {
+    if (!user || !*user || !host || !*host || !out || out_len == 0) return -1;
+    if (params && *params == ';') params++;
+    int n = (params && *params) ? snprintf(out, out_len, "sip:%s@%s;%s", user, host, params)
+                                : snprintf(out, out_len, "sip:%s@%s", user, host);
+    return (n < 0 || (size_t)n >= out_len) ? -1 : 0;
+}
+
+int mrf_uri_get_param(const char *uri, const char *key, const char *stop, char *out, size_t out_len) {
+    if (!uri || !key || !out || out_len == 0) return -1;
+    size_t klen = strlen(key);
+    for (const char *p = uri; (p = strstr(p, key)) != NULL; p += klen) {
+        if (p != uri && !strchr(":;?&", p[-1])) continue;
+        if (p[klen] != '=') continue;
+        const char *v = p + klen + 1;
+        size_t n = strcspn(v, stop);
+        if (n >= out_len) return -1;
+        memcpy(out, v, n);
+        out[n] = '\0';
+        return 0;
+    }
+    return 1;
+}

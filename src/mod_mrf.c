@@ -19,9 +19,9 @@ SWITCH_STANDARD_APP(mrf_exec_function)
     mrf_sess->fs_session = session;
     mrf_sess->start_time = switch_micro_time_now();
 
-    const char *pa_id = switch_channel_get_variable(channel, "sip_h_P-Asserted-Identity");
-    if (zstr(pa_id)) pa_id = switch_channel_get_variable(channel, "sip_h_From");
-    if (zstr(pa_id)) pa_id = switch_channel_get_variable(channel, "caller_id_number");
+    /* Only the asserted identity is billable; From/caller-id are caller-controlled, so no fallback.
+     * sofia keeps just the user part unless the profile sets p-asserted-id-parse=verbatim. */
+    const char *pa_id = switch_channel_get_variable(channel, "sip_P-Asserted-Identity");
 
     char pa_buf[256] = {0};
     mrf_sip_parse_pa_identity(pa_id, pa_buf, sizeof(pa_buf));
@@ -42,9 +42,15 @@ SWITCH_STANDARD_APP(mrf_exec_function)
     const char *sdp = switch_channel_get_variable(channel, "switch_r_sdp");
     mrf_sip_validate_sdp_amr(sdp, &mrf_sess->codec_params);
 
-    const char *dest = switch_channel_get_variable(channel, "destination_number");
-    if (zstr(dest)) dest = switch_channel_get_variable(channel, "sip_req_uri");
-    mrf_sess->resource_uri = switch_core_session_strdup(session, dest ? dest : "");
+    /* destination_number is only the user part and sip_req_uri has no scheme/params; rebuild the full URI. */
+    char req_uri[512] = {0};
+    if (mrf_sip_build_req_uri(switch_channel_get_variable(channel, "sip_req_user"),
+                              switch_channel_get_variable(channel, "sip_req_host"),
+                              switch_channel_get_variable(channel, "sip_req_params"),
+                              req_uri, sizeof(req_uri)) != 0) {
+        req_uri[0] = '\0';
+    }
+    mrf_sess->resource_uri = switch_core_session_strdup(session, req_uri);
 
     mrf_ivr_params_t ivr_params;
     mrf_conf_params_t conf_params;
@@ -52,8 +58,13 @@ SWITCH_STANDARD_APP(mrf_exec_function)
     if (mrf_ivr_parse_uri(mrf_sess->resource_uri, &ivr_params) == 0) {
         mrf_sess->service_type = MRF_SERVICE_IVR;
         switch_log_printf(SWITCH_CHANNEL_SESSION_LOG(session), SWITCH_LOG_INFO, "mod_mrf: Dispatching IVR playback file=%s repeat=%d\n", ivr_params.file_path, ivr_params.repeat_count);
-        for (int i = 0; i < ivr_params.repeat_count && switch_channel_ready(channel); i++) {
-            switch_core_session_execute_application(session, "playback", ivr_params.file_path);
+        if (switch_channel_answer(channel) == SWITCH_STATUS_SUCCESS) {
+            mrf_sess->answer_time = switch_micro_time_now();
+            /* Without a timer, playback paces itself off inbound RTP and stalls if the UE sends none. */
+            if (zstr(switch_channel_get_variable(channel, "timer_name"))) switch_channel_set_variable(channel, "timer_name", "soft");
+            for (int i = 0; i < ivr_params.repeat_count && switch_channel_ready(channel); i++) {
+                if (switch_core_session_execute_application(session, "playback", ivr_params.file_path) != SWITCH_STATUS_SUCCESS) break;
+            }
         }
     } else if (mrf_conf_parse_uri(mrf_sess->resource_uri, &conf_params) == 0) {
         mrf_sess->service_type = MRF_SERVICE_CONFERENCE;
@@ -63,13 +74,14 @@ SWITCH_STANDARD_APP(mrf_exec_function)
         } else {
             snprintf(conf_app_args, sizeof(conf_app_args), "%s@%s", conf_params.room_id, conf_params.profile_name);
         }
+        mrf_sess->answer_time = switch_micro_time_now();   /* conference app answers the channel itself */
         switch_core_session_execute_application(session, "conference", conf_app_args);
     } else {
         switch_log_printf(SWITCH_CHANNEL_SESSION_LOG(session), SWITCH_LOG_WARNING, "mod_mrf: Unrecognized MRF Request-URI %s\n", mrf_sess->resource_uri);
     }
 
     mrf_sess->end_time = switch_micro_time_now();
-    mrf_charging_emit_event(mrf_sess);
+    if (mrf_sess->service_type != MRF_SERVICE_UNKNOWN) mrf_charging_emit_event(mrf_sess);   /* rejected URIs are not billable */
 }
 
 SWITCH_STANDARD_API(mrf_api_function)

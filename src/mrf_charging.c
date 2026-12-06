@@ -15,8 +15,7 @@ int mrf_charging_build_event_headers(const mrf_session_t *session, mrf_charging_
 
     memset(out_data, 0, sizeof(mrf_charging_event_data_t));
 
-    add_header(out_data, "Event-Name", "CUSTOM");
-    add_header(out_data, "Event-Subclass", MRF_EVENT_CHARGING);
+    /* Event-Name / Event-Subclass come from switch_event_create_subclass; do not add them again. */
     add_header(out_data, "P-Asserted-Identity", session->pa_identity);
     add_header(out_data, "P-Charging-Vector-ICID", session->icid);
     add_header(out_data, "P-Charging-Vector-Orig-IOI", session->orig_ioi);
