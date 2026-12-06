@@ -1,0 +1,73 @@
+#!/bin/bash
+# mod_mrf integration: boots a private FreeSWITCH (sip :5095, ESL :8031) with the freshly built
+# mod_mrf.so and drives it with sipp. Usage: tests/run_integration.sh   (run `make` first)
+set -u
+DIR="$(cd "$(dirname "$0")" && pwd)"
+SO="$DIR/../.libs/mod_mrf.so"
+FSDIR=/usr/local/freeswitch
+BASE=/tmp/mrf_fs
+LOG=$BASE/log/freeswitch.log
+FS_CLI="$FSDIR/bin/fs_cli -P 8031"
+PASS=0; FAIL=0
+
+[ -f "$SO" ] || { echo "build mod_mrf first (make)"; exit 2; }
+pkill -9 -f "sipp -sf $DIR/sipp" 2>/dev/null; pkill -9 -f "freeswitch -nc.*$BASE" 2>/dev/null; sleep 1
+trap 'pkill -9 -f "sipp -sf $DIR/sipp" 2>/dev/null' EXIT
+rm -rf $BASE; mkdir -p $BASE/log $BASE/db $BASE/run $BASE/mod
+# private module dir so the system-installed mod_mrf.so is never touched
+for m in console logfile event_socket commands dptools dialplan_xml sofia sndfile conference; do
+  ln -s $FSDIR/mod/mod_$m.so $BASE/mod/mod_$m.so
+done
+ln -s "$(readlink -f "$SO")" $BASE/mod/mod_mrf.so
+# 1s of 8kHz silence
+python3 -c "import wave;w=wave.open('$BASE/ok.wav','wb');w.setnchannels(1);w.setsampwidth(2);w.setframerate(8000);w.writeframes(b'\0\0'*8000);w.close()"
+
+$FSDIR/bin/freeswitch -nc -nonat -conf "$DIR/fs_sandbox" -log $BASE/log -db $BASE/db -run $BASE/run -mod $BASE/mod >$BASE/stdout 2>&1 &
+for i in $(seq 30); do $FS_CLI -x "mrf status" 2>/dev/null | grep -q "mod_mrf" && break; sleep 1; done
+$FS_CLI -x "mrf status" 2>/dev/null | grep -q "mod_mrf" || { echo "FAIL: FreeSWITCH/mod_mrf did not start"; tail -20 $BASE/stdout; exit 1; }
+
+# run <name> <scenario> <uri> <must-match-regex> [must-NOT-match-regex]
+run() {
+  local name=$1 scen=$2 uri=$3 want=$4 deny=${5:-} start; start=$(wc -l <$LOG)
+  if timeout 25 sipp -sf "$DIR/sipp/$scen.xml" -key uri "$uri" -p 5096 -m 1 -nd -i 127.0.0.1 127.0.0.1:5095 >$BASE/sipp_$name.out 2>&1; then ok=1; else ok=0; fi
+  sleep 1
+  local seg; seg=$(tail -n +$((start+1)) $LOG)
+  if [ $ok = 1 ] && grep -qE "$want" <<<"$seg" && { [ -z "$deny" ] || ! grep -qE "$deny" <<<"$seg"; }; then
+    PASS=$((PASS+1)); echo "PASS: $name"
+  else
+    FAIL=$((FAIL+1)); echo "FAIL: $name (sipp_ok=$ok want=/$want/ deny=/$deny/)"; grep "mod_mrf" <<<"$seg" | head -5
+  fi
+}
+EVENTS=$BASE/events.jsonl
+python3 "$DIR/esl_capture.py" 8031 $EVENTS & CAP=$!
+trap 'kill $CAP 2>/dev/null; pkill -9 -f "sipp -sf $DIR/sipp" 2>/dev/null' EXIT
+sleep 1
+# ev <name> <python-bool-expr over last event e> : asserts on the most recent charging event
+ev() {
+  if python3 - "$EVENTS" "$2" <<'PY'
+import json,sys
+evs=[json.loads(l) for l in open(sys.argv[1]) if l.strip()]
+e=lambda k:(evs[-1].get(k) or [""])[0] if evs else ""
+sys.exit(0 if evs and eval(sys.argv[2]) else 1)
+PY
+  then PASS=$((PASS+1)); echo "PASS: $1"; else FAIL=$((FAIL+1)); echo "FAIL: $1"; tail -1 $EVENTS; fi
+}
+PLAY=$BASE/ok.wav
+run annc_ok         uac_annc   "sip:annc@mrf.test;play=$PLAY;repeat=2"       "Dispatching IVR playback file=$PLAY repeat=2"
+ev annc_ok_charging 'e("MRF-Service-Type")=="IVR" and e("P-Asserted-Identity")=="sip:alice@ims.test" and e("Event-Name")=="CUSTOM" and len(evs[-1]["Event-Name"])==1 and e("P-Charging-Vector-ICID")=="mrftest123@ims.test" and e("P-Charging-Vector-Orig-IOI")=="operatorA.net" and e("MRF-Resource-URI").startswith("sip:annc@mrf.test;play=") and e("MRF-Audio-Codec")=="PCMU" and int(e("MRF-Duration-Sec"))>=2'
+run annc_repeat_cap uac_annc   "sip:annc@mrf.test;play=$PLAY;repeat=2000000000" "Dispatching IVR playback file=$PLAY repeat=10"
+ev annc_cap_charging 'int(e("MRF-Duration-Sec"))>=9 and int(e("MRF-Duration-Sec"))<=12'
+N0=$(wc -l <$EVENTS)
+run annc_remote     uac_reject "sip:annc@mrf.test;play=http://evil.test/x.wav" "Unrecognized MRF Request-URI" "Dispatching IVR"
+run annc_traversal  uac_reject "sip:annc@mrf.test;play=/tmp/../etc/passwd"   "Unrecognized MRF Request-URI" "Dispatching IVR"
+# rejected URIs must not produce a charging record
+[ "$(wc -l <$EVENTS)" = "$N0" ] && { PASS=$((PASS+1)); echo "PASS: reject_no_charging_annc"; } || { FAIL=$((FAIL+1)); echo "FAIL: reject_no_charging_annc"; }
+run conf_ok         uac_conf   "sip:conf=room1@mrf.test;profile=default"     "conference\(room1\)"
+ev conf_ok_charging 'e("MRF-Service-Type")=="CONFERENCE" and e("P-Charging-Vector-ICID")=="mrftest123@ims.test"'
+N1=$(($(wc -l <$EVENTS)))
+run conf_inject     uac_reject "sip:conf=room1+1234+flags{moderator}@mrf.test" "Unrecognized MRF Request-URI" "Dispatching IVR|conference\("
+
+[ "$(wc -l <$EVENTS)" = "$N1" ] && { PASS=$((PASS+1)); echo "PASS: reject_no_charging_conf"; } || { FAIL=$((FAIL+1)); echo "FAIL: reject_no_charging_conf"; }
+[ -n "${KEEP:-}" ] || $FS_CLI -x "fsctl shutdown now" >/dev/null 2>&1
+echo "== $PASS passed, $FAIL failed (logs: $BASE) =="
+[ $FAIL = 0 ]
