@@ -3,9 +3,12 @@
 All notable changes to this project are documented here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
-## [Unreleased]
+## [0.1.0] - 2026-12-06
+
+First public release.
 
 ### Added
+- Module core: SIP/SDP parsing, announcement (RFC 4240) and conference (TS 24.147) URI handling, charging event generation.
 - `START` / periodic `INTERIM` / `STOP` charging events (`MRF-Event-Type`), with `MRF-Result` (`OK`/`FAILED`).
 - `mrf.conf`: `sound-root`, `conference-profiles` allowlists and `interim-interval`.
 - Live counters behind `mrf sessions` and `mrf conf list`.
@@ -28,7 +31,3 @@ All notable changes to this project are documented here. The format follows
 
 ### Security
 - Request-URI validation and optional allowlists; see [SECURITY.md](SECURITY.md).
-
-## [0.1.0]
-
-- Initial module: SIP/SDP parsing, announcement and conference URI handling, charging event generation.
