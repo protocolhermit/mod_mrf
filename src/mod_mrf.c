@@ -36,6 +36,7 @@ static switch_atomic_t g_active, g_active_ivr, g_active_conf;
 
 /* Policy from mrf.conf (empty = unrestricted). Written only at load time. */
 static char g_sound_root[256];
+static char g_play_schemes[256];   /* play-schemes allowlist for scheme:// values; empty = any */
 static char g_conf_profiles[256];
 static long g_interim_secs = 60;   /* interim-interval; 0 disables interim events */
 
@@ -50,6 +51,7 @@ static void mrf_load_config(void)
             const char *name = switch_xml_attr_soft(param, "name"), *val = switch_xml_attr_soft(param, "value");
             if (!strcmp(name, "sound-root")) snprintf(g_sound_root, sizeof(g_sound_root), "%s", val);
             else if (!strcmp(name, "interim-interval")) { g_interim_secs = strtol(val, NULL, 10); if (g_interim_secs < 0) g_interim_secs = 0; }
+            else if (!strcmp(name, "play-schemes")) snprintf(g_play_schemes, sizeof(g_play_schemes), "%s", val);
             else if (!strcmp(name, "conference-profiles")) snprintf(g_conf_profiles, sizeof(g_conf_profiles), "%s", val);
         }
     }
@@ -100,13 +102,32 @@ static int mrf_app_failed(switch_channel_t *channel, switch_status_t status)
     return status != SWITCH_STATUS_SUCCESS || (resp && (strcasestr(resp, "NOT FOUND") || strcasestr(resp, "ERROR")));
 }
 
-/* Resolve the relative play= against sound-root. A file that exists must also resolve (symlinks
- * followed) to somewhere inside sound-root; a missing file is passed through so playback reports it. */
-static int mrf_resolve_play(const mrf_ivr_params_t *p, char *out, size_t out_len)
+/* Turn a parsed play= into what is handed to playback. Plain/relative and file:///abs paths must end up inside
+ * sound-root (for a file that exists this is checked on the realpath(), so symlinks cannot escape; a missing file is
+ * passed through so playback reports it). Other scheme:// values go through unchanged if play-schemes allows them.
+ * Returns 0 and fills out, or -1 and fills why. */
+static int mrf_resolve_play(const mrf_ivr_params_t *p, char *out, size_t out_len, char *why, size_t why_len)
 {
     char real[PATH_MAX], real_root[PATH_MAX];
-    if (mrf_ivr_resolve(g_sound_root, p->file_path, out, out_len) != 0) return -1;
-    if (realpath(out, real) && (!realpath(g_sound_root, real_root) || !mrf_ivr_path_allowed(real, real_root))) return -1;
+
+    if (p->kind == MRF_PLAY_STREAM) {
+        if (!mrf_ivr_scheme_allowed(p->scheme, g_play_schemes)) { snprintf(why, why_len, "scheme %s not allowed", p->scheme); return -1; }
+        if (snprintf(out, out_len, "%s", p->file_path) >= (int)out_len) { snprintf(why, why_len, "play value too long"); return -1; }
+        return 0;
+    }
+    if (p->kind == MRF_PLAY_FILE_ABS) {
+        if (!mrf_ivr_path_allowed(p->file_path, g_sound_root) || snprintf(out, out_len, "%s", p->file_path) >= (int)out_len) {
+            snprintf(why, why_len, "path not allowed (outside sound-root %s)", g_sound_root);
+            return -1;
+        }
+    } else if (mrf_ivr_resolve(g_sound_root, p->file_path, out, out_len) != 0) {
+        snprintf(why, why_len, "cannot resolve under sound-root %s", g_sound_root);
+        return -1;
+    }
+    if (realpath(out, real) && (!realpath(g_sound_root, real_root) || !mrf_ivr_path_allowed(real, real_root))) {
+        snprintf(why, why_len, "path not allowed (outside sound-root %s)", g_sound_root);
+        return -1;
+    }
     return 0;
 }
 
@@ -196,10 +217,10 @@ SWITCH_STANDARD_APP(mrf_exec_function)
     mrf_ivr_params_t ivr_params;
     mrf_conf_params_t conf_params;
 
-    char play_path[PATH_MAX];
+    char play_path[PATH_MAX], why[160];
 
-    if (mrf_ivr_parse_uri(mrf_sess->resource_uri, &ivr_params) == 0 && mrf_resolve_play(&ivr_params, play_path, sizeof(play_path)) != 0) {
-        switch_log_printf(SWITCH_CHANNEL_SESSION_LOG(session), SWITCH_LOG_WARNING, "mod_mrf: play=%s not allowed (outside sound-root %s)\n", ivr_params.file_path, g_sound_root);
+    if (mrf_ivr_parse_uri(mrf_sess->resource_uri, &ivr_params) == 0 && mrf_resolve_play(&ivr_params, play_path, sizeof(play_path), why, sizeof(why)) != 0) {
+        switch_log_printf(SWITCH_CHANNEL_SESSION_LOG(session), SWITCH_LOG_WARNING, "mod_mrf: play=%s rejected: %s\n", ivr_params.file_path, why);
     } else if (mrf_ivr_parse_uri(mrf_sess->resource_uri, &ivr_params) == 0) {
         mrf_sess->service_type = MRF_SERVICE_IVR;
         switch_atomic_inc(&g_active_ivr);

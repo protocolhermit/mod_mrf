@@ -11,6 +11,7 @@
         <load module="mod_dialplan_xml"/>
         <load module="mod_sofia"/>
         <load module="mod_sndfile"/>
+        <load module="mod_tone_stream"/>
         <load module="mod_conference"/>
         <load module="mod_mrf"/>
       </modules>
@@ -52,6 +53,7 @@
         <param name="sound-root" value="/tmp/mrf_fs"/>
         <param name="conference-profiles" value="default"/>
         <param name="interim-interval" value="1"/>
+        <param name="play-schemes" value="tone_stream"/>
       </settings>
     </configuration>
     <configuration name="conference.conf" description="Conference">

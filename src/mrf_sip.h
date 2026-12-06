@@ -31,6 +31,8 @@ int mrf_sip_build_req_uri(const char *user, const char *host, const char *params
 /* Copy value of `key=` (key must start the string or follow one of ":;?&") up to any char in `stop`.
  * Returns 0 found, 1 absent, -1 value longer than out_len (never truncates). */
 int mrf_uri_get_param(const char *uri, const char *key, const char *stop, char *out, size_t out_len);
+/* 1 if item is one of the comma/space separated names in csv (exact match; icase = ASCII case-insensitive). */
+int mrf_csv_contains(const char *csv, const char *item, int icase);
 int mrf_sip_validate_sdp_amr(const char *sdp_body, mrf_codec_params_t *out_params);
 
 #endif /* MRF_SIP_H */

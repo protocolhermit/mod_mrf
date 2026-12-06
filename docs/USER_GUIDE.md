@@ -71,12 +71,20 @@ Ensure the following parameters are enabled:
 Plays audio prompts to the caller.
 
 * **Format:** `sip:annc@<domain>;play=<relative_path>[;repeat=<count>]` (relative to `sound-root`, see 4.4)
-* **Constraints:** `play` is a **relative** path such as `welcome.wav` or `en/us/welcome.wav`, resolved to
-  `<sound-root>/<play>`. Absolute paths, `file://`, any scheme (anything containing `:`, e.g. `http://`,
-  `tone_stream://`), `.` / `..` / empty path segments, whitespace and `$ { } % ' " \` ` are rejected; allowed
-  characters are letters, digits and `. _ + @ , ~ - /`. A file that exists must also resolve (following symlinks)
-  to a location inside `sound-root`. `repeat` is clamped to 1-10. A request that violates these is answered
-  `404` and is not charged.
+* **`play=` forms:**
+  * `en/us/welcome.wav` (no `scheme://`): a **relative** file, resolved to `<sound-root>/<play>`. Bare absolute paths
+    (`/etc/x.wav`) are rejected. Path characters are letters, digits and `. _ + @ , ~ - /`; `.`, `..` and empty segments
+    are rejected. A file that exists must also resolve (following symlinks) to a location inside `sound-root`.
+  * `file:///var/lib/freeswitch/sounds/welcome.wav`: an **absolute** path, accepted only if it lies inside `sound-root`
+    (same symlink check).
+  * any other `scheme://value`, e.g. `tone_stream://%25(300,0,440)`, `local_stream://moh`, `http://host/x.wav`: passed
+    to FreeSWITCH `playback` unchanged. `sound-root` does **not** apply to these. Restrict them with `play-schemes`
+    (see 4.4); with that setting absent every scheme is allowed.
+* **Encoding:** the value is percent-decoded once, so a literal `%` must be sent as `%25`
+  (`tone_stream://%25(300,0,440)`); a bare `%(` is not a valid SIP URI and never reaches the module. Decoding happens
+  before validation, so escaped forbidden characters are still rejected. `;` and `?` end the value.
+* **Always rejected:** whitespace/control characters and `$ { } ` ' " \`, malformed escapes, `%00`, empty values.
+  `repeat` is clamped to 1-10. A rejected request is answered `404` and is not charged.
 * **Examples:**
   * Play file once:
     `sip:annc@mrf.operator.net;play=en/us/callie/ivy/8000/ivr-welcome.wav`
@@ -106,16 +114,18 @@ Bridges callers into multi-party audio mix rooms.
 
 ### 4.4 Restricting what callers can request (`mrf.conf`)
 
-`play=` is always relative to `sound-root`, which defaults to FreeSWITCH's sounds directory. By default any
-existing conference profile can be requested. To set the root explicitly and restrict profiles,
-create `conf/autoload_configs/mrf.conf.xml` (read at module load; reload the module to apply changes):
+Plain `play=` paths are relative to `sound-root`, which defaults to FreeSWITCH's sounds directory. By default any
+existing conference profile and any `scheme://` value can be requested. To set the root explicitly and restrict
+them, create `conf/autoload_configs/mrf.conf.xml` (read at module load; reload the module to apply changes):
 
 ```xml
 <configuration name="mrf.conf" description="mod_mrf">
   <settings>
-    <!-- play= is resolved relative to this directory and must stay inside it (default: FreeSWITCH sounds dir) -->
+    <!-- plain and file:// play= paths must stay inside this directory (default: FreeSWITCH sounds dir) -->
     <param name="sound-root" value="/var/lib/freeswitch/sounds"/>
     <!-- comma-separated; profile= must be listed ("default" must be listed to allow the default profile) -->
+    <!-- comma-separated schemes allowed in play= scheme:// values (not file://); unset = any scheme -->
+    <param name="play-schemes" value="tone_stream,local_stream"/>
     <param name="conference-profiles" value="default,ultrahd"/>
     <!-- seconds between INTERIM charging events while a session is up; 0 disables (default 60) -->
     <param name="interim-interval" value="60"/>
@@ -123,8 +133,8 @@ create `conf/autoload_configs/mrf.conf.xml` (read at module load; reload the mod
 </configuration>
 ```
 
-A request outside the policy is answered `404` and is not charged. Leaving `conference-profiles` out leaves profiles
-unrestricted; leaving `sound-root` out uses the default above.
+A request outside the policy is answered `404` and is not charged. Leaving `conference-profiles` or `play-schemes` out leaves
+them unrestricted; leaving `sound-root` out uses the default above.
 
 ---
 

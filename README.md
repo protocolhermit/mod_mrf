@@ -16,7 +16,7 @@ charging events for an external billing system.
 | IMS headers | Reads `P-Asserted-Identity` and `P-Charging-Vector` (ICID, orig/term IOI) | 3GPP TS 24.229 |
 | SDP | Selects AMR-WB / AMR / first offered codec, `octet-align`, `mode-set` | 3GPP TS 26.114 |
 | Charging | `mrf::charging_event` custom events: `START`, periodic `INTERIM`, `STOP` | 3GPP TS 32.260 (event data only) |
-| Policy | Request-URI validation; `play=` is confined to `sound-root`; optional conference-profile allowlist | – |
+| Policy | Request-URI validation; files confined to `sound-root`; optional `play-schemes` and conference-profile allowlists | – |
 | CLI | `mrf status`, `mrf sessions`, `mrf conf list` | – |
 
 `sip:dialog@…` is handled like an announcement (file playback); VoiceXML dialogs are **not** interpreted.
@@ -69,6 +69,8 @@ If FreeSWITCH is not under `/usr/local/freeswitch`, set `PKG_CONFIG_PATH` and `F
      <settings>
        <!-- play= is relative to this directory (default: FreeSWITCH's sounds dir) -->
        <param name="sound-root" value="/var/lib/freeswitch/sounds"/>
+       <!-- scheme:// values allowed in play= (tone_stream://, http://, ...); unset = any scheme -->
+       <param name="play-schemes" value="tone_stream,local_stream"/>
        <param name="conference-profiles" value="default"/>
        <param name="interim-interval" value="60"/>   <!-- seconds; 0 disables INTERIM events -->
      </settings>
@@ -84,7 +86,7 @@ Full details: [User & Configuration Guide](docs/USER_GUIDE.md).
 
 | Service | URI | Constraints |
 |---|---|---|
-| Announcement | `sip:annc@mrf.example.net;play=en/welcome.wav;repeat=3` | `play` is a **relative** path under `sound-root` (default: FreeSWITCH's sounds directory); absolute paths, `file://`, any scheme (`:`), `..`, `$ { }` are rejected; `repeat` is clamped to 1–10 |
+| Announcement | `sip:annc@mrf.example.net;play=en/welcome.wav;repeat=3` | `play=` without `scheme://` is a **relative** file under `sound-root` (default: FreeSWITCH's sounds dir); `file:///abs/path` only inside `sound-root`; any other `scheme://` (`tone_stream://`, `http://`, …) goes straight to `playback`, limited by `play-schemes`; bare absolute paths, `..`, `$ { }`, quotes and whitespace are rejected; the value is percent-decoded once (`%` must be written `%25`); `repeat` is clamped to 1–10 |
 | Conference | `sip:conf=room101@mrf.example.net;profile=ultrahd` | room and profile `[A-Za-z0-9_-]` only |
 
 Anything else, or anything outside the `mrf.conf` policy, is answered `404` and is **not** charged.

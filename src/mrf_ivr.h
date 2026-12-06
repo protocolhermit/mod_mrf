@@ -25,20 +25,35 @@
 
 #define MRF_IVR_MAX_REPEAT 10
 
+typedef enum {
+    MRF_PLAY_FILE_REL = 0,   /* no scheme://  : file relative to sound-root */
+    MRF_PLAY_FILE_ABS,       /* file:///abs   : absolute file, must lie inside sound-root */
+    MRF_PLAY_STREAM          /* other scheme:// (tone_stream, http, local_stream, ...) : passed to playback as given */
+} mrf_play_kind_t;
+
 typedef struct {
-    char file_path[256];
+    char file_path[256];     /* relative path, absolute path, or the full scheme:// string, per kind */
     int repeat_count;
+    mrf_play_kind_t kind;
+    char scheme[32];         /* lower-case scheme for FILE_ABS ("file") and STREAM; empty for FILE_REL */
 } mrf_ivr_params_t;
 
-/* 0 on success. play= must be a RELATIVE path (resolved against sound-root by the module): segments of
- * [A-Za-z0-9._+@,~-] separated by single '/', no "." / ".." segments, no ':' (so no schemes, no file://),
- * no leading '/', no FreeSWITCH variable syntax. Over-long values are rejected, not truncated.
+/* 0 on success. play= is one of:
+ *   - no "scheme://": a RELATIVE file path (segments of [A-Za-z0-9._+@,~-] separated by single '/', no "." / ".."
+ *     segments, no ':' or leading '/'), resolved against sound-root by the module;
+ *   - "file://" + an ABSOLUTE path (same segment rules): accepted by the module only inside sound-root;
+ *   - any other "scheme://value": passed to playback unchanged (subject to the optional play-schemes list).
+ * In every form whitespace, control characters and  $ { } ` ' " \  are rejected (FreeSWITCH variable/API
+ * injection), and over-long values are rejected, not truncated. ';' and '?' end the value.
  * repeat is clamped to [1, MRF_IVR_MAX_REPEAT]. */
 int mrf_ivr_parse_uri(const char *uri, mrf_ivr_params_t *out_params);
 
 /* Join root and a relative play path into out ("<root>/<rel>"). root must be a non-empty absolute
  * directory, rel must not start with '/'. 0 on success, -1 on bad input or if out is too small. */
 int mrf_ivr_resolve(const char *root, const char *rel, char *out, size_t out_len);
+
+/* Scheme allowlist: NULL/empty list = any scheme; otherwise case-insensitive exact match. */
+int mrf_ivr_scheme_allowed(const char *scheme, const char *allowlist);
 
 /* Containment: 1 if the absolute path lies strictly under root (whole-directory match, so "/a/b-evil"
  * is not under "/a/b"). Used on realpath() results so symlinks cannot leave the sound root.

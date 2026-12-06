@@ -33,7 +33,7 @@ pkill -9 -f "sipp -sf $DIR/sipp" 2>/dev/null; pkill -9 -f "freeswitch -nc.*$BASE
 trap 'pkill -9 -f "sipp -sf $DIR/sipp" 2>/dev/null' EXIT
 rm -rf $BASE; mkdir -p $BASE/log $BASE/db $BASE/run $BASE/mod
 # private module dir so the system-installed mod_mrf.so is never touched
-for m in console logfile event_socket commands dptools dialplan_xml sofia sndfile conference; do
+for m in console logfile event_socket commands dptools dialplan_xml sofia sndfile conference tone_stream; do
   ln -s $FSDIR/mod/mod_$m.so $BASE/mod/mod_$m.so
 done
 ln -s "$(readlink -f "$SO")" $BASE/mod/mod_mrf.so
@@ -79,8 +79,16 @@ run annc_ok         uac_annc   "sip:annc@mrf.test;play=$PLAY;repeat=2"       "Di
 ev annc_ok_charging 'e("MRF-Service-Type")=="IVR" and e("MRF-Event-Type")=="STOP" and e("MRF-Result")=="OK" and blk[0]=="START" and blk[-1]=="STOP" and e("P-Asserted-Identity")=="sip:alice@ims.test" and e("Event-Name")=="CUSTOM" and len(evs[-1]["Event-Name"])==1 and e("P-Charging-Vector-ICID")=="mrftest123@ims.test" and e("P-Charging-Vector-Orig-IOI")=="operatorA.net" and e("MRF-Resource-URI").startswith("sip:annc@mrf.test;play=") and e("MRF-Audio-Codec")=="PCMU" and 1<=int(e("MRF-Duration-Sec"))<=3'
 run annc_repeat_cap uac_annc   "sip:annc@mrf.test;play=$PLAY;repeat=2000000000" "Dispatching IVR playback file=$PLAYFULL repeat=10"
 ev annc_cap_charging 'int(e("MRF-Duration-Sec"))>=9 and int(e("MRF-Duration-Sec"))<=12 and blk.count("INTERIM")>=5 and blk.count("INTERIM")<=11'
+# schemes pass through (tone_stream is in play-schemes); http is not, so it is refused without any network access
+run annc_tone       uac_annc   "sip:annc@mrf.test;play=tone_stream://%25(300,0,440)" "Dispatching IVR playback file=tone_stream://%\\(300,0,440\\)"
+ev annc_tone_charging 'e("MRF-Service-Type")=="IVR" and e("MRF-Result")=="OK" and blk[-1]=="STOP"'
+N3=$(wc -l <$EVENTS)
+run annc_scheme_denied uac_reject "sip:annc@mrf.test;play=http://evil.test/x.wav" "scheme http not allowed" "Dispatching IVR"
+[ "$(wc -l <$EVENTS)" = "$N3" ] && { PASS=$((PASS+1)); echo "PASS: scheme_denied_no_charging"; } || { FAIL=$((FAIL+1)); echo "FAIL: scheme_denied_no_charging"; }
+# file://<absolute> is accepted only inside sound-root
+run annc_file_abs   uac_annc   "sip:annc@mrf.test;play=file://$PLAYFULL"      "Dispatching IVR playback file=$PLAYFULL repeat=1"
 N0=$(wc -l <$EVENTS)
-run annc_remote     uac_reject "sip:annc@mrf.test;play=http://evil.test/x.wav" "Unrecognized MRF Request-URI" "Dispatching IVR"
+run annc_file_abs_outside uac_reject "sip:annc@mrf.test;play=file:///etc/hostname" "not allowed" "Dispatching IVR"
 run annc_traversal  uac_reject "sip:annc@mrf.test;play=../etc/passwd"   "Unrecognized MRF Request-URI" "Dispatching IVR"
 # rejected URIs must not produce a charging record
 [ "$(wc -l <$EVENTS)" = "$N0" ] && { PASS=$((PASS+1)); echo "PASS: reject_no_charging_annc"; } || { FAIL=$((FAIL+1)); echo "FAIL: reject_no_charging_annc"; }

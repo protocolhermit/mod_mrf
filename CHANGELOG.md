@@ -6,9 +6,16 @@ All notable changes to this project are documented here. The format follows
 ## [Unreleased]
 
 ### Changed (breaking)
-- `play=` is now a **relative** path resolved under `sound-root` (default: FreeSWITCH's sounds directory).
-  Absolute paths and `file://` URIs are rejected. Update any Request-URI that used absolute paths.
-- A file whose real path (after following symlinks) is outside `sound-root` is rejected.
+- Plain `play=` values (no `scheme://`) are now **relative** paths resolved under `sound-root` (default: FreeSWITCH's
+  sounds directory); bare absolute paths are rejected. Request-URIs that used absolute paths must be updated.
+- `file://<absolute path>` is accepted only when the path is inside `sound-root`.
+- Files whose real path (after following symlinks) is outside `sound-root` are rejected.
+- `play=` is percent-decoded once before validation (`%` must be sent as `%25`).
+
+### Added
+- Other `scheme://` values (`tone_stream://`, `local_stream://`, `http://`, ...) are passed to `playback`; the new
+  optional `play-schemes` setting in `mrf.conf` restricts which schemes are allowed. They are not confined to
+  `sound-root`; see [SECURITY.md](SECURITY.md).
 
 ## [0.1.0] - 2026-12-06
 

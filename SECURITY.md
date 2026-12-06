@@ -11,15 +11,19 @@ version, a minimal INVITE that reproduces the problem and the impact you expect.
 The Request-URI and SIP headers reaching `mrf_exec` come from the IMS core but may carry
 user-influenced content. mod_mrf therefore:
 
-- accepts only *relative* `play=` paths (no absolute paths, no schemes, no `..`, no FreeSWITCH variable/API
-  syntax), resolved under `sound-root` and checked after symlink resolution so files cannot escape it;
+- percent-decodes `play=` once and rejects whitespace, control characters and FreeSWITCH variable/API syntax
+  (`$ { } ` ' " \`) in every form;
+- confines file playback (relative paths and `file://`) to `sound-root`, also after symlink resolution;
+- passes other `scheme://` values (`tone_stream://`, `http://`, ...) to `playback` unchanged. **These bypass
+  `sound-root`**: an `http://` value makes FreeSWITCH fetch a caller-chosen URL, and `file_string://` can read any
+  path FreeSWITCH can. Set `play-schemes` to the schemes you actually need (for example `tone_stream`);
 - restricts conference room and profile names to `[A-Za-z0-9_-]` so callers cannot inject PIN or flag
   syntax, optionally restricted to `conference-profiles`;
 - bounds `repeat=` (1-10);
 - does not charge rejected requests and never bills a caller-controlled identity (no `From` fallback).
 
 Deployment advice: only expose the Mr profile to trusted IMS elements, set `sound-root` to a
-directory holding only announcement files, set `conference-profiles`, and keep `p-asserted-id-parse=verbatim` on that profile.
+directory holding only announcement files, set `play-schemes` and `conference-profiles`, and keep `p-asserted-id-parse=verbatim` on that profile.
 
 ## Supported versions
 

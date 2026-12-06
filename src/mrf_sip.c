@@ -177,3 +177,15 @@ int mrf_uri_get_param(const char *uri, const char *key, const char *stop, char *
     out[n] = '\0';
     return 0;
 }
+
+int mrf_csv_contains(const char *csv, const char *item, int icase) {
+    if (!csv || !item || !*item) return 0;
+    size_t ilen = strlen(item);
+    for (const char *p = csv; *p; ) {
+        p += strspn(p, " \t,");
+        size_t n = strcspn(p, ", \t");
+        if (n == ilen && (icase ? strncasecmp(p, item, n) : strncmp(p, item, n)) == 0) return 1;
+        p += n;
+    }
+    return 0;
+}

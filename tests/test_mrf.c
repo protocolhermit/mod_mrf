@@ -115,19 +115,51 @@ void test_charging_event_building(void) {
 static int ivr(const char *u, mrf_ivr_params_t *p) { return mrf_ivr_parse_uri(u, p); }
 static int conf(const char *u, mrf_conf_params_t *p) { return mrf_conf_parse_uri(u, p); }
 
+void test_ivr_play_kinds(void) {
+    mrf_ivr_params_t p;
+    /* no scheme://  -> relative file under sound-root */
+    assert(ivr("sip:annc@mrf.net;play=ok.wav", &p) == 0 && p.kind == MRF_PLAY_FILE_REL && strcmp(p.file_path, "ok.wav") == 0);
+    assert(ivr("sip:annc@mrf.net;play=en/us/a-b_c.1.wav", &p) == 0 && p.kind == MRF_PLAY_FILE_REL);
+    /* file://<absolute> -> absolute file; the module requires it to lie inside sound-root */
+    assert(ivr("sip:annc@mrf.net;play=file:///var/sounds/a.wav", &p) == 0 && p.kind == MRF_PLAY_FILE_ABS && strcmp(p.file_path, "/var/sounds/a.wav") == 0);
+    /* any other scheme:// -> stream/URL passed to playback unchanged */
+    assert(ivr("sip:annc@mrf.net;play=tone_stream://%25(1000,0,350)", &p) == 0 && p.kind == MRF_PLAY_STREAM);   /* SIP-escaped % */
+    assert(strcmp(p.file_path, "tone_stream://%(1000,0,350)") == 0 && strcmp(p.scheme, "tone_stream") == 0);
+    assert(ivr("sip:annc@mrf.net;play=http://h.example/x.wav", &p) == 0 && p.kind == MRF_PLAY_STREAM && strcmp(p.scheme, "http") == 0);
+    assert(ivr("sip:annc@mrf.net;play=local_stream://moh;repeat=2", &p) == 0 && strcmp(p.file_path, "local_stream://moh") == 0 && p.repeat_count == 2);
+    assert(ivr("sip:annc@mrf.net;play=HTTPS://h/x.wav?z", &p) == 0 && strcmp(p.file_path, "HTTPS://h/x.wav") == 0 && strcmp(p.scheme, "https") == 0);
+    assert(ivr("sip:annc@mrf.net;play=http://h/x.wav&a=b", &p) == 0 && strcmp(p.file_path, "http://h/x.wav&a=b") == 0);   /* '&' is part of the value */
+    /* the value is percent-decoded once, then screened: escapes cannot smuggle forbidden characters in */
+    assert(ivr("sip:annc@mrf.net;play=en%2fa.wav", &p) == 0 && strcmp(p.file_path, "en/a.wav") == 0);
+    assert(ivr("sip:annc@mrf.net;play=http://h/a%2520b.wav", &p) == 0 && strcmp(p.file_path, "http://h/a%20b.wav") == 0);
+    printf("PASS: test_ivr_play_kinds\n");
+}
+
 void test_ivr_rejects_bad_play(void) {
     mrf_ivr_params_t p;
-    assert(ivr("sip:annc@mrf.net;play=http://evil/x.wav", &p) != 0);       /* remote scheme / SSRF */
-    assert(ivr("sip:annc@mrf.net;play=tone_stream://%(1000,0,350)", &p) != 0);
-    assert(ivr("sip:annc@mrf.net;play=local_stream://moh", &p) != 0);
-    assert(ivr("sip:annc@mrf.net;play=file:///tmp/a.wav", &p) != 0);        /* file:// is an absolute path in disguise */
-    assert(ivr("sip:annc@mrf.net;play=/tmp/a.wav", &p) != 0);               /* absolute paths are never accepted */
+    assert(ivr("sip:annc@mrf.net;play=/tmp/a.wav", &p) != 0);               /* bare absolute paths are never accepted */
+    assert(ivr("sip:annc@mrf.net;play=file://a.wav", &p) != 0);             /* file:// must carry an absolute path */
+    assert(ivr("sip:annc@mrf.net;play=file:///a/../etc/passwd", &p) != 0);  /* traversal in absolute form */
+    assert(ivr("sip:annc@mrf.net;play=file:///", &p) != 0);
     assert(ivr("sip:annc@mrf.net;play=../etc/passwd", &p) != 0);            /* traversal */
     assert(ivr("sip:annc@mrf.net;play=en/../../etc/passwd", &p) != 0);
     assert(ivr("sip:annc@mrf.net;play=a//b.wav", &p) != 0);                 /* empty path segment */
-    assert(ivr("sip:annc@mrf.net;play=tmp/${system id}.wav", &p) != 0);     /* var expansion */
-    assert(ivr("sip:annc@mrf.net;play=a%2e%2e/b.wav", &p) != 0);            /* no percent-decoding tricks */
-    assert(ivr("sip:annc@mrf.net;play=ok.wav", &p) == 0 && strcmp(p.file_path, "ok.wav") == 0);
+    assert(ivr("sip:annc@mrf.net;play=c:a.wav", &p) != 0);                  /* ':' without "://" is not a path char */
+    assert(ivr("sip:annc@mrf.net;play=%2e%2e/b.wav", &p) != 0);             /* escaped traversal */
+    assert(ivr("sip:annc@mrf.net;play=a%2e%2e%2fb.wav", &p) == 0);          /* "a../b.wav": '..' only matters as a whole segment */
+    assert(ivr("sip:annc@mrf.net;play=tmp%2f%24%7Bx%7D.wav", &p) != 0);     /* escaped ${x} */
+    assert(ivr("sip:annc@mrf.net;play=a%20b.wav", &p) != 0);                /* escaped space */
+    assert(ivr("sip:annc@mrf.net;play=a%00b.wav", &p) != 0);                /* escaped NUL */
+    assert(ivr("sip:annc@mrf.net;play=a%zzb.wav", &p) != 0 && ivr("sip:annc@mrf.net;play=a%2", &p) != 0);   /* malformed escape */
+    assert(ivr("sip:annc@mrf.net;play=tone_stream://%(1,0,1)", &p) != 0);   /* bare % is not a valid escape */
+    assert(ivr("sip:annc@mrf.net;play=tmp/${system id}.wav", &p) != 0);     /* variable/API expansion, anywhere */
+    assert(ivr("sip:annc@mrf.net;play=tone_stream://${x}", &p) != 0);
+    assert(ivr("sip:annc@mrf.net;play=http://h/`id`", &p) != 0);
+    assert(ivr("sip:annc@mrf.net;play=http://h/a\"b", &p) != 0);
+    assert(ivr("sip:annc@mrf.net;play=http://h/a'b", &p) != 0);
+    assert(ivr("sip:annc@mrf.net;play=http://", &p) != 0);                  /* empty after scheme:// */
+    assert(ivr("sip:annc@mrf.net;play=1http://h/x", &p) != 0);              /* scheme must start with a letter */
+    assert(ivr("sip:annc@mrf.net;play=ht tp://h/x", &p) != 0);              /* whitespace */
     assert(ivr("sip:annc@mrf.net;play=", &p) != 0);                         /* empty */
     assert(ivr("sip:annc@mrf.net", &p) != 0);                               /* missing */
     printf("PASS: test_ivr_rejects_bad_play\n");
@@ -246,6 +278,11 @@ void test_policy_allowlists(void) {
     assert(mrf_ivr_resolve("relative/root", "a.wav", full, sizeof(full)) != 0);
     assert(mrf_ivr_resolve("/var/sounds", "a.wav", full, 10) != 0);                    /* too small: no truncation */
     assert(mrf_ivr_resolve("/var/sounds", "/etc/passwd", full, sizeof(full)) != 0);     /* never an absolute path */
+    /* scheme allowlist: unset = any scheme; otherwise case-insensitive exact match */
+    assert(mrf_ivr_scheme_allowed("http", NULL) && mrf_ivr_scheme_allowed("http", ""));
+    assert(mrf_ivr_scheme_allowed("tone_stream", "tone_stream, local_stream") && mrf_ivr_scheme_allowed("TONE_STREAM", "tone_stream"));
+    assert(!mrf_ivr_scheme_allowed("http", "tone_stream,local_stream") && !mrf_ivr_scheme_allowed("tone", "tone_stream"));
+    assert(!mrf_ivr_scheme_allowed("", "tone_stream"));
     /* containment (applied to realpath() results by the module): whole-directory match only */
     assert(mrf_ivr_path_allowed("/var/sounds/a.wav", "/var/sounds"));
     assert(mrf_ivr_path_allowed("/var/sounds/sub/a.wav", "/var/sounds/"));
@@ -273,6 +310,7 @@ int main(void) {
     test_ivr_uri_parsing(); fflush(stdout);
     test_conf_uri_parsing(); fflush(stdout);
     test_charging_event_building(); fflush(stdout);
+    test_ivr_play_kinds(); fflush(stdout);
     test_ivr_rejects_bad_play(); fflush(stdout);
     test_ivr_repeat_capped(); fflush(stdout);
     test_ivr_key_boundary_and_overflow(); fflush(stdout);

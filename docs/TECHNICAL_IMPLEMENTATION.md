@@ -140,14 +140,18 @@ typedef struct {
 Processes URI patterns matching `sip:annc@...` and `sip:dialog@...`:
 * **Request-URI source**: the module rebuilds `sip:<sip_req_user>@<sip_req_host>;<sip_req_params>` (`destination_number`
   holds only the user part and `sip_req_uri` has no scheme or parameters).
-* **File Path (`play=`)**: a *relative* path (`mrf_ivr_parse_uri`). Segments use `[A-Za-z0-9._+@,~-]` separated by a
-  single `/`; `.`/`..`/empty segments, a leading `/`, any `:` (so no schemes and no `file://`), `%` and FreeSWITCH
-  variable syntax (`$ { }`) are rejected. Over-long values are rejected, not truncated.
-* **Sound root**: `mrf_ivr_resolve` joins `sound-root` (from `mrf.conf`; default `SWITCH_GLOBAL_dirs.sounds_dir`) and
-  the relative path. For a file that exists, the module takes `realpath()` of both and requires the file to be strictly
-  inside the root (`mrf_ivr_path_allowed`: whole-directory match, so `/var/sounds-evil` is not inside `/var/sounds`),
-  which stops a symlink in the root from escaping it. A missing file is passed to `playback`, which reports it
-  (`MRF-Result: FAILED`).
+* **`play=` parsing** (`mrf_ivr_parse_uri`): the value is percent-decoded once (malformed escapes and `%00` rejected), then
+  screened: whitespace/control characters and `$ { } ` ' " \` are rejected in every form (FreeSWITCH variable/API
+  injection). Over-long values are rejected, not truncated. Three kinds (`mrf_play_kind_t`):
+  * `MRF_PLAY_FILE_REL` (no `scheme://`): relative path; segments `[A-Za-z0-9._+@,~-]`, no `.`/`..`/empty segment, no `:`.
+  * `MRF_PLAY_FILE_ABS` (`file://` + absolute path, same segment rules).
+  * `MRF_PLAY_STREAM` (any other `scheme://value`): kept verbatim; `scheme` holds the lower-cased scheme.
+* **Policy** (`mrf_resolve_play` in `mod_mrf.c`): FILE_REL is joined to `sound-root` by `mrf_ivr_resolve`; FILE_ABS must be
+  inside `sound-root`. For a file that exists, `realpath()` of file and root must agree (`mrf_ivr_path_allowed`:
+  whole-directory match), so a symlink in the root cannot escape it; a missing file is passed to `playback`, which
+  reports it (`MRF-Result: FAILED`). `sound-root` comes from `mrf.conf`, default `SWITCH_GLOBAL_dirs.sounds_dir`.
+  STREAM values are checked only against the optional `play-schemes` list (`mrf_ivr_scheme_allowed`) and then handed to
+  `playback` unchanged, so `sound-root` does not constrain them (this includes `file_string://` and `http://`).
 * **Repetition (`repeat=`)**: Parsed with `strtol` and clamped to 1-10 (default 1).
 * **Answer / pacing**: the channel is answered before playback (`answer_time` is set), `timer_name=soft` is set if unset
   so playback does not depend on inbound RTP, and the repeat loop stops on the first playback failure.

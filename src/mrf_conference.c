@@ -33,15 +33,7 @@ static int name_ok(const char *s) {
 
 int mrf_conf_profile_allowed(const char *profile, const char *allowlist) {
     if (!allowlist || !*allowlist) return 1;
-    if (!profile || !*profile) return 0;
-    size_t plen = strlen(profile);
-    for (const char *p = allowlist; *p; ) {
-        p += strspn(p, " \t,");
-        size_t n = strcspn(p, ", \t");
-        if (n == plen && strncmp(p, profile, n) == 0) return 1;
-        p += n;
-    }
-    return 0;
+    return mrf_csv_contains(allowlist, profile, 0);
 }
 
 int mrf_conf_parse_uri(const char *uri, mrf_conf_params_t *out_params) {
