@@ -91,3 +91,4 @@ Active MRF Conference Sessions: 1
   - `MRF-Service-Type` (`IVR` or `CONFERENCE`)
   - `MRF-Resource-URI`
   - `MRF-Audio-Codec`
+  - `MRF-Result` (`OK`/`FAILED`) and `MRF-Event-Type` (`START`/`STOP`)

@@ -54,7 +54,7 @@ PY
 }
 PLAY=$BASE/ok.wav
 run annc_ok         uac_annc   "sip:annc@mrf.test;play=$PLAY;repeat=2"       "Dispatching IVR playback file=$PLAY repeat=2"
-ev annc_ok_charging 'e("MRF-Service-Type")=="IVR" and e("P-Asserted-Identity")=="sip:alice@ims.test" and e("Event-Name")=="CUSTOM" and len(evs[-1]["Event-Name"])==1 and e("P-Charging-Vector-ICID")=="mrftest123@ims.test" and e("P-Charging-Vector-Orig-IOI")=="operatorA.net" and e("MRF-Resource-URI").startswith("sip:annc@mrf.test;play=") and e("MRF-Audio-Codec")=="PCMU" and 1<=int(e("MRF-Duration-Sec"))<=3'
+ev annc_ok_charging 'e("MRF-Service-Type")=="IVR" and e("MRF-Event-Type")=="STOP" and e("MRF-Result")=="OK" and len(evs)>=2 and evs[-2]["MRF-Event-Type"][0]=="START" and evs[-2]["P-Charging-Vector-ICID"][0]==e("P-Charging-Vector-ICID") and e("P-Asserted-Identity")=="sip:alice@ims.test" and e("Event-Name")=="CUSTOM" and len(evs[-1]["Event-Name"])==1 and e("P-Charging-Vector-ICID")=="mrftest123@ims.test" and e("P-Charging-Vector-Orig-IOI")=="operatorA.net" and e("MRF-Resource-URI").startswith("sip:annc@mrf.test;play=") and e("MRF-Audio-Codec")=="PCMU" and 1<=int(e("MRF-Duration-Sec"))<=3'
 run annc_repeat_cap uac_annc   "sip:annc@mrf.test;play=$PLAY;repeat=2000000000" "Dispatching IVR playback file=$PLAY repeat=10"
 ev annc_cap_charging 'int(e("MRF-Duration-Sec"))>=9 and int(e("MRF-Duration-Sec"))<=12'
 N0=$(wc -l <$EVENTS)
@@ -64,6 +64,16 @@ run annc_traversal  uac_reject "sip:annc@mrf.test;play=/tmp/../etc/passwd"   "Un
 [ "$(wc -l <$EVENTS)" = "$N0" ] && { PASS=$((PASS+1)); echo "PASS: reject_no_charging_annc"; } || { FAIL=$((FAIL+1)); echo "FAIL: reject_no_charging_annc"; }
 run conf_ok         uac_conf   "sip:conf=room1@mrf.test;profile=default"     "conference\(room1\)"
 ev conf_ok_charging 'e("MRF-Service-Type")=="CONFERENCE" and e("P-Charging-Vector-ICID")=="mrftest123@ims.test"'
+# a missing sound file is reported FAILED (not silently billed as OK)
+run annc_missing    uac_annc   "sip:annc@mrf.test;play=$BASE/nofile.wav"     "Dispatching IVR playback file=$BASE/nofile.wav"
+ev annc_missing_charging 'e("MRF-Event-Type")=="STOP" and e("MRF-Result")=="FAILED"'
+# policy: file outside sound-root / profile not in allowlist are rejected and not charged
+N2=$(wc -l <$EVENTS)
+run annc_outside_root uac_reject "sip:annc@mrf.test;play=/var/tmp/x.wav"     "not allowed" "Dispatching IVR"
+run conf_bad_profile  uac_reject "sip:conf=room1@mrf.test;profile=ultrahd"   "not allowed" "conference\\("
+[ "$(wc -l <$EVENTS)" = "$N2" ] && { PASS=$((PASS+1)); echo "PASS: policy_no_charging"; } || { FAIL=$((FAIL+1)); echo "FAIL: policy_no_charging"; }
+# an announcement URI carrying conf= must not become a conference
+run annc_stray_conf   uac_reject "sip:annc@mrf.test;conf=r1"                 "Unrecognized MRF Request-URI" "conference\\("
 N1=$(($(wc -l <$EVENTS)))
 run conf_inject     uac_reject "sip:conf=room1+1234+flags{moderator}@mrf.test" "Unrecognized MRF Request-URI" "Dispatching IVR|conference\("
 
@@ -76,6 +86,7 @@ timeout 25 sipp -sf "$DIR/sipp/uac_conf.xml" -key uri "sip:conf=apiroom@mrf.test
 sleep 1
 api_check api_sessions_live "$($FS_CLI -x 'mrf sessions')" "Active MRF Sessions: 1 .*Conference: 1"
 api_check api_conf_live     "$($FS_CLI -x 'mrf conf list')" "Active MRF Conference Sessions: 1"
+api_check api_start_event_live "$(grep -c '"MRF-Event-Type": \["START"\]' $EVENTS)" "^[1-9]"
 api_check api_status        "$($FS_CLI -x 'mrf status')" "^\+OK mod_mrf"
 api_check api_unknown       "$($FS_CLI -x 'mrf bogus')" "^-ERR"
 wait $APIP; sleep 1

@@ -47,6 +47,12 @@
         </profile>
       </profiles>
     </configuration>
+    <configuration name="mrf.conf" description="mod_mrf">
+      <settings>
+        <param name="sound-root" value="/tmp/mrf_fs"/>
+        <param name="conference-profiles" value="default"/>
+      </settings>
+    </configuration>
     <configuration name="conference.conf" description="Conference">
       <profiles><profile name="default">
         <param name="rate" value="8000"/>

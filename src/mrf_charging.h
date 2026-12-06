@@ -9,14 +9,15 @@ typedef struct {
     char header_value[128];
 } mrf_event_header_t;
 
-#define MRF_MAX_EVENT_HEADERS 12   /* build_event_headers adds 10; the rest is headroom */
+#define MRF_MAX_EVENT_HEADERS 16   /* build_event_headers adds 12; the rest is headroom */
 
 typedef struct {
     mrf_event_header_t headers[MRF_MAX_EVENT_HEADERS];
     size_t header_count;
 } mrf_charging_event_data_t;
 
-int mrf_charging_build_event_headers(const mrf_session_t *session, mrf_charging_event_data_t *out_data);
-int mrf_charging_emit_event(const mrf_session_t *session);
+/* event_type: "START" (answered) or "STOP" (session ended); required. */
+int mrf_charging_build_event_headers(const mrf_session_t *session, mrf_charging_event_data_t *out_data, const char *event_type);
+int mrf_charging_emit_event(const mrf_session_t *session, const char *event_type);
 
 #endif /* MRF_CHARGING_H */

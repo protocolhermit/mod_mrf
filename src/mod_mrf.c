@@ -11,29 +11,64 @@ SWITCH_MODULE_DEFINITION(mod_mrf, mod_mrf_load, mod_mrf_shutdown, NULL);
 /* Live-session counters for the "mrf" CLI. */
 static switch_atomic_t g_active, g_active_ivr, g_active_conf;
 
+/* Policy from mrf.conf (empty = unrestricted). Written only at load time. */
+static char g_sound_root[256];
+static char g_conf_profiles[256];
+
+static void mrf_load_config(void)
+{
+    switch_xml_t cfg, xml, settings, param;
+    if (!(xml = switch_xml_open_cfg("mrf.conf", &cfg, NULL))) return;
+    if ((settings = switch_xml_child(cfg, "settings"))) {
+        for (param = switch_xml_child(settings, "param"); param; param = param->next) {
+            const char *name = switch_xml_attr_soft(param, "name"), *val = switch_xml_attr_soft(param, "value");
+            if (!strcmp(name, "sound-root")) snprintf(g_sound_root, sizeof(g_sound_root), "%s", val);
+            else if (!strcmp(name, "conference-profiles")) snprintf(g_conf_profiles, sizeof(g_conf_profiles), "%s", val);
+        }
+    }
+    switch_xml_free(xml);
+}
+
+/* A charging event for this session; START when answered, STOP at the end. */
+static void mrf_emit(mrf_session_t *mrf_sess, const char *type)
+{
+    mrf_sess->end_time = switch_micro_time_now();
+    mrf_charging_emit_event(mrf_sess, type);
+}
+
+/* True if the last application ran but reported a failure (e.g. playback "FILE NOT FOUND"). */
+static int mrf_app_failed(switch_channel_t *channel, switch_status_t status)
+{
+    const char *resp = switch_channel_get_variable(channel, "current_application_response");
+    return status != SWITCH_STATUS_SUCCESS || (resp && (strcasestr(resp, "NOT FOUND") || strcasestr(resp, "ERROR")));
+}
+
 /* RFC 4240 announcement: answer, then play the file repeat_count times (stops on failure/hangup). */
 static void mrf_run_ivr(switch_core_session_t *session, switch_channel_t *channel, mrf_session_t *mrf_sess, const mrf_ivr_params_t *p)
 {
     switch_log_printf(SWITCH_CHANNEL_SESSION_LOG(session), SWITCH_LOG_INFO, "mod_mrf: Dispatching IVR playback file=%s repeat=%d\n", p->file_path, p->repeat_count);
-    if (switch_channel_answer(channel) != SWITCH_STATUS_SUCCESS) return;
+    if (switch_channel_answer(channel) != SWITCH_STATUS_SUCCESS) { mrf_sess->outcome = MRF_RESULT_FAILED; return; }
 
     mrf_sess->answer_time = switch_micro_time_now();
+    mrf_emit(mrf_sess, "START");
     /* Without a timer, playback paces itself off inbound RTP and stalls if the UE sends none. */
     if (zstr(switch_channel_get_variable(channel, "timer_name"))) switch_channel_set_variable(channel, "timer_name", "soft");
     for (int i = 0; i < p->repeat_count && switch_channel_ready(channel); i++) {
-        if (switch_core_session_execute_application(session, "playback", p->file_path) != SWITCH_STATUS_SUCCESS) break;
+        switch_status_t st = switch_core_session_execute_application(session, "playback", p->file_path);
+        if (mrf_app_failed(channel, st)) { mrf_sess->outcome = MRF_RESULT_FAILED; break; }
     }
 }
 
 /* TS 24.147 conference: hand the caller to FreeSWITCH's conference app as room[@profile]. */
-static void mrf_run_conference(switch_core_session_t *session, mrf_session_t *mrf_sess, const mrf_conf_params_t *p)
+static void mrf_run_conference(switch_core_session_t *session, switch_channel_t *channel, mrf_session_t *mrf_sess, const mrf_conf_params_t *p)
 {
     char args[256];
     if (zstr(p->profile_name) || !strcmp(p->profile_name, "default")) snprintf(args, sizeof(args), "%s", p->room_id);
     else snprintf(args, sizeof(args), "%s@%s", p->room_id, p->profile_name);
 
     mrf_sess->answer_time = switch_micro_time_now();   /* the conference app answers the channel itself */
-    switch_core_session_execute_application(session, "conference", args);
+    mrf_emit(mrf_sess, "START");
+    if (mrf_app_failed(channel, switch_core_session_execute_application(session, "conference", args))) mrf_sess->outcome = MRF_RESULT_FAILED;
 }
 
 /* Fill identity, charging vector, codec and the full Request-URI on mrf_sess from the channel. */
@@ -90,14 +125,18 @@ SWITCH_STANDARD_APP(mrf_exec_function)
     mrf_ivr_params_t ivr_params;
     mrf_conf_params_t conf_params;
 
-    if (mrf_ivr_parse_uri(mrf_sess->resource_uri, &ivr_params) == 0) {
+    if (mrf_ivr_parse_uri(mrf_sess->resource_uri, &ivr_params) == 0 && !mrf_ivr_path_allowed(ivr_params.file_path, g_sound_root)) {
+        switch_log_printf(SWITCH_CHANNEL_SESSION_LOG(session), SWITCH_LOG_WARNING, "mod_mrf: play= path not allowed by sound-root: %s\n", ivr_params.file_path);
+    } else if (mrf_ivr_parse_uri(mrf_sess->resource_uri, &ivr_params) == 0) {
         mrf_sess->service_type = MRF_SERVICE_IVR;
         switch_atomic_inc(&g_active_ivr);
         mrf_run_ivr(session, channel, mrf_sess, &ivr_params);
+    } else if (mrf_conf_parse_uri(mrf_sess->resource_uri, &conf_params) == 0 && !mrf_conf_profile_allowed(conf_params.profile_name, g_conf_profiles)) {
+        switch_log_printf(SWITCH_CHANNEL_SESSION_LOG(session), SWITCH_LOG_WARNING, "mod_mrf: conference profile not allowed: %s\n", conf_params.profile_name);
     } else if (mrf_conf_parse_uri(mrf_sess->resource_uri, &conf_params) == 0) {
         mrf_sess->service_type = MRF_SERVICE_CONFERENCE;
         switch_atomic_inc(&g_active_conf);
-        mrf_run_conference(session, mrf_sess, &conf_params);
+        mrf_run_conference(session, channel, mrf_sess, &conf_params);
     } else {
         switch_log_printf(SWITCH_CHANNEL_SESSION_LOG(session), SWITCH_LOG_WARNING, "mod_mrf: Unrecognized MRF Request-URI %s\n", mrf_sess->resource_uri);
     }
@@ -105,8 +144,7 @@ SWITCH_STANDARD_APP(mrf_exec_function)
     if (mrf_sess->service_type == MRF_SERVICE_IVR) switch_atomic_dec(&g_active_ivr);
     else if (mrf_sess->service_type == MRF_SERVICE_CONFERENCE) switch_atomic_dec(&g_active_conf);
     switch_atomic_dec(&g_active);
-    mrf_sess->end_time = switch_micro_time_now();
-    if (mrf_sess->service_type != MRF_SERVICE_UNKNOWN) mrf_charging_emit_event(mrf_sess);   /* rejected URIs are not billable */
+    if (mrf_sess->service_type != MRF_SERVICE_UNKNOWN) mrf_emit(mrf_sess, "STOP");   /* rejected URIs are not billable */
 }
 
 SWITCH_STANDARD_API(mrf_api_function)
@@ -136,6 +174,7 @@ SWITCH_MODULE_LOAD_FUNCTION(mod_mrf_load)
     switch_application_interface_t *app_interface;
 
     *module_interface = switch_loadable_module_create_module_interface(pool, modname);
+    mrf_load_config();
 
     SWITCH_ADD_APP(app_interface, "mrf_exec", "MRF Execution Application", "Executes 3GPP MRF handling", mrf_exec_function, "[options]", SAF_NONE);
     SWITCH_ADD_API(api_interface, "mrf", "MRF API", mrf_api_function, "[status|sessions|conf list]");

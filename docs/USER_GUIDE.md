@@ -101,6 +101,24 @@ Bridges callers into multi-party audio mix rooms.
   * HD Conference room with custom profile:
     `sip:conf=hd_boardroom@mrf.operator.net;profile=ultrahd`
 
+### 4.4 Restricting what callers can request (`mrf.conf`)
+
+By default any validated `play=` path and any existing conference profile can be requested. To restrict them,
+create `conf/autoload_configs/mrf.conf.xml` (read at module load; reload the module to apply changes):
+
+```xml
+<configuration name="mrf.conf" description="mod_mrf">
+  <settings>
+    <!-- play= must lie under this directory (whole-directory match; file:// prefix allowed) -->
+    <param name="sound-root" value="/var/lib/freeswitch/sounds"/>
+    <!-- comma-separated; profile= must be listed ("default" must be listed to allow the default profile) -->
+    <param name="conference-profiles" value="default,ultrahd"/>
+  </settings>
+</configuration>
+```
+
+A request outside the policy is answered `404` and is not charged. Leaving a parameter out leaves it unrestricted.
+
 ---
 
 ## 5. Command-Line Interface (CLI) Reference
@@ -146,4 +164,10 @@ MRF-Audio-Codec: AMR-WB
 MRF-Start-Time: 1772370000000000
 MRF-End-Time: 1772370015000000
 MRF-Duration-Sec: 15
+MRF-Result: OK
+MRF-Event-Type: STOP
 ```
+
+Two events are emitted per session: `MRF-Event-Type: START` when the call is answered (so a crash mid-session still leaves a
+record, with the same ICID) and `STOP` when it ends. `MRF-Result` is `FAILED` when the answer, playback (e.g. file not
+found) or conference application did not succeed; billing should decide whether to charge those.

@@ -140,6 +140,8 @@ typedef struct {
 Processes URI patterns matching `sip:annc@...` and `sip:dialog@...`:
 * **Request-URI source**: the module rebuilds `sip:<sip_req_user>@<sip_req_host>;<sip_req_params>` (`destination_number`
   holds only the user part and `sip_req_uri` has no scheme or parameters).
+* **Sound root**: when `sound-root` is set in `mrf.conf`, the path must lie under that directory
+  (`mrf_ivr_path_allowed`: whole-directory match, so `/var/sounds-evil` does not match `/var/sounds`).
 * **File Path (`play=`)**: Must be an absolute local path, optionally `file://`-prefixed. Rejects other schemes, `..`,
   whitespace and `$ { } % ' " \` ` (FreeSWITCH variable/API expansion). Over-long values are rejected, not truncated.
 * **Repetition (`repeat=`)**: Parsed with `strtol` and clamped to 1-10 (default 1).
@@ -153,13 +155,14 @@ Processes conference URIs matching `sip:conf=...` or `sip:conf@...`:
 * **Room ID (`conf=`)**: Isolates target conference room identifier (e.g., `room999`). Restricted to `[A-Za-z0-9_-]`
   so callers cannot inject the conference app's `+pin+flags{...}` syntax.
 * **Profile Name (`profile=`)**: Requested audio mix profile (e.g., `ultrahd`), same character set. Defaults to `"default"`.
-  Not allowlisted: any existing conference profile can be requested.
+  Optionally restricted to the `conference-profiles` allowlist in `mrf.conf` (see `mrf_conf_profile_allowed`).
+  A conference URI must start with `sip:conf=` or `sip:conf@`; a stray `conf=` on an announcement URI is ignored.
 * **FreeSWITCH Handoff**: Formats room arguments as `room_id@profile_name` when executing FreeSWITCH's `conference` application.
 
 ### 4.4 TS 32.260 Charging & Event Telemetry (`mrf_charging.c`)
 
 Generates structured telemetry for online (Ro) / offline (Rf) charging systems:
-* Builds an array of 10 event headers (`Event-Name: CUSTOM` and `Event-Subclass: mrf::charging_event` are set by
+* Builds an array of 12 event headers (`Event-Name: CUSTOM` and `Event-Subclass: mrf::charging_event` are set by
   FreeSWITCH itself and are not added again):
   1. `P-Asserted-Identity`: Asserted identity (empty if the INVITE had none)
   2. `P-Charging-Vector-ICID`: IMS Charging Identifier
@@ -171,7 +174,11 @@ Generates structured telemetry for online (Ro) / offline (Rf) charging systems:
   8. `MRF-Start-Time`: Start epoch timestamp (microseconds)
   9. `MRF-End-Time`: End epoch timestamp (microseconds)
   10. `MRF-Duration-Sec`: Total session duration integer
-* No event is emitted when the Request-URI is not recognised or fails validation.
+  11. `MRF-Result`: `OK`, or `FAILED` if answer/playback ("FILE NOT FOUND", errors)/conference did not succeed
+  12. `MRF-Event-Type`: `START` (answered) or `STOP` (ended)
+* Two events per charged session (START, STOP). None when the Request-URI is not recognised, fails validation or is
+  rejected by the `mrf.conf` policy. There is no periodic interim event: a very long session is covered only by START
+  until it ends.
 * Dispatches event into FreeSWITCH event bus using `switch_event_create_subclass()` and `switch_event_fire()`.
 
 ---

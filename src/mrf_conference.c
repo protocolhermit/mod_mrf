@@ -11,9 +11,22 @@ static int name_ok(const char *s) {
     return 1;
 }
 
-/* ponytail: profile is charset-checked only; add a configured allowlist if privileged profiles exist. */
+int mrf_conf_profile_allowed(const char *profile, const char *allowlist) {
+    if (!allowlist || !*allowlist) return 1;
+    if (!profile || !*profile) return 0;
+    size_t plen = strlen(profile);
+    for (const char *p = allowlist; *p; ) {
+        p += strspn(p, " \t,");
+        size_t n = strcspn(p, ", \t");
+        if (n == plen && strncmp(p, profile, n) == 0) return 1;
+        p += n;
+    }
+    return 0;
+}
+
 int mrf_conf_parse_uri(const char *uri, mrf_conf_params_t *out_params) {
     if (!uri || !out_params) return -1;
+    if (strncmp(uri, "sip:conf=", 9) && strncmp(uri, "sip:conf@", 9)) return -1;   /* not an announcement/dialog URI with a stray conf= */
 
     memset(out_params, 0, sizeof(*out_params));
     strcpy(out_params->profile_name, "default");

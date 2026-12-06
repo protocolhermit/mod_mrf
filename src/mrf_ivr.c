@@ -4,7 +4,6 @@
 #include "mrf_sip.h"
 #include "mrf_ivr.h"
 
-/* ponytail: no base-dir allowlist yet; add a configured sound root if files outside it must be blocked. */
 static int play_path_ok(const char *p) {
     if (*p != '/' || strstr(p, "..")) return 0;
     for (; *p; p++) {
@@ -12,6 +11,15 @@ static int play_path_ok(const char *p) {
         if (c < 0x21 || c == 0x7f || strchr("${}`\\\"'%", c)) return 0;
     }
     return 1;
+}
+
+int mrf_ivr_path_allowed(const char *play_uri, const char *root) {
+    if (!root || !*root) return 1;
+    if (!play_uri) return 0;
+    const char *path = strncmp(play_uri, "file://", 7) == 0 ? play_uri + 7 : play_uri;
+    size_t n = strlen(root);
+    while (n > 1 && root[n - 1] == '/') n--;                 /* ignore trailing slashes on root */
+    return strncmp(path, root, n) == 0 && path[n] == '/';    /* whole-directory match, not a name prefix */
 }
 
 int mrf_ivr_parse_uri(const char *uri, mrf_ivr_params_t *out_params) {

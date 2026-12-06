@@ -30,6 +30,11 @@ typedef enum {
     MRF_SERVICE_CONFERENCE
 } mrf_service_type_t;
 
+typedef enum {
+    MRF_RESULT_OK = 0,
+    MRF_RESULT_FAILED
+} mrf_result_t;
+
 typedef struct {
     uint8_t octet_aligned;
     char mode_set[64];
@@ -44,6 +49,7 @@ typedef struct {
     char *orig_ioi;
     char *term_ioi;
     mrf_service_type_t service_type;
+    mrf_result_t outcome;          /* FAILED if the answer/playback/conference app did not succeed */
     char *resource_uri;
     mrf_codec_params_t codec_params;
     switch_time_t start_time;

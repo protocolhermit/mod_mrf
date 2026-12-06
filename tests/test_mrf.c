@@ -68,9 +68,9 @@ void test_charging_event_building(void) {
     strncpy(session.codec_params.codec_name, "AMR-WB", sizeof(session.codec_params.codec_name) - 1);
 
     mrf_charging_event_data_t event_data;
-    int res = mrf_charging_build_event_headers(&session, &event_data);
+    int res = mrf_charging_build_event_headers(&session, &event_data, "STOP");
     assert(res == 0);
-    assert(event_data.header_count == 10);
+    assert(event_data.header_count == 12);
     /* FreeSWITCH sets Event-Name/Event-Subclass itself; adding them again duplicates the header */
     for (size_t i = 0; i < event_data.header_count; i++) {
         assert(strcmp(event_data.headers[i].header_name, "Event-Name") != 0);
@@ -78,8 +78,14 @@ void test_charging_event_building(void) {
     }
     assert(strcmp(event_data.headers[0].header_name, "P-Asserted-Identity") == 0);
     assert(strcmp(event_data.headers[1].header_value, "icid-12345") == 0);
+    assert(strcmp(event_data.headers[10].header_name, "MRF-Result") == 0 && strcmp(event_data.headers[10].header_value, "OK") == 0);
+    assert(strcmp(event_data.headers[11].header_name, "MRF-Event-Type") == 0 && strcmp(event_data.headers[11].header_value, "STOP") == 0);
+    session.outcome = MRF_RESULT_FAILED;
+    assert(mrf_charging_build_event_headers(&session, &event_data, "STOP") == 0);
+    assert(strcmp(event_data.headers[10].header_value, "FAILED") == 0);
+    assert(mrf_charging_build_event_headers(&session, &event_data, NULL) != 0);     /* event type is required */
 
-    int emit_res = mrf_charging_emit_event(&session);
+    int emit_res = mrf_charging_emit_event(&session, "STOP");
     assert(emit_res == 0);
     printf("PASS: test_charging_event_building\n");
 }
@@ -205,6 +211,27 @@ void test_charging_vector_edge_cases(void) {
     printf("PASS: test_charging_vector_edge_cases\n");
 }
 
+void test_policy_allowlists(void) {
+    /* sound root: empty/NULL root = unrestricted; otherwise path must sit under root/ (not just share a prefix) */
+    assert(mrf_ivr_path_allowed("/any/where.wav", NULL) && mrf_ivr_path_allowed("/any/where.wav", ""));
+    assert(mrf_ivr_path_allowed("/var/sounds/a.wav", "/var/sounds"));
+    assert(mrf_ivr_path_allowed("file:///var/sounds/sub/a.wav", "/var/sounds/"));
+    assert(!mrf_ivr_path_allowed("/var/sounds-evil/a.wav", "/var/sounds"));
+    assert(!mrf_ivr_path_allowed("/etc/a.wav", "/var/sounds"));
+    assert(!mrf_ivr_path_allowed("file:///etc/a.wav", "/var/sounds"));
+    /* conference profiles: unset = any; otherwise exact match in the comma list */
+    assert(mrf_conf_profile_allowed("anything", NULL) && mrf_conf_profile_allowed("anything", ""));
+    assert(mrf_conf_profile_allowed("ultrahd", "default, ultrahd"));
+    assert(!mrf_conf_profile_allowed("ultra", "default,ultrahd"));
+    assert(!mrf_conf_profile_allowed("admin", "default,ultrahd"));
+    assert(!mrf_conf_profile_allowed("", "default"));
+    /* an announcement URI must not be dispatched as a conference via a stray conf= parameter */
+    mrf_conf_params_t p;
+    assert(mrf_conf_parse_uri("sip:annc@mrf.net;conf=r1", &p) != 0);
+    assert(mrf_conf_parse_uri("sip:conf=r1@mrf.net", &p) == 0);
+    printf("PASS: test_policy_allowlists\n");
+}
+
 int main(void) {
     printf("=== Running mod_mrf SIP/SDP Unit Tests ===\n"); fflush(stdout);
     test_pa_identity_parsing(); fflush(stdout);
@@ -222,6 +249,7 @@ int main(void) {
     test_req_uri_builder(); fflush(stdout);
     test_sdp_parsing_is_structural(); fflush(stdout);
     test_charging_vector_edge_cases(); fflush(stdout);
+    test_policy_allowlists(); fflush(stdout);
     printf("ALL SIP/SDP TESTS PASSED.\n"); fflush(stdout);
     return 0;
 }
