@@ -68,6 +68,18 @@ N1=$(($(wc -l <$EVENTS)))
 run conf_inject     uac_reject "sip:conf=room1+1234+flags{moderator}@mrf.test" "Unrecognized MRF Request-URI" "Dispatching IVR|conference\("
 
 [ "$(wc -l <$EVENTS)" = "$N1" ] && { PASS=$((PASS+1)); echo "PASS: reject_no_charging_conf"; } || { FAIL=$((FAIL+1)); echo "FAIL: reject_no_charging_conf"; }
+# mrf CLI must reflect live sessions (not hardcoded zeros)
+api_check() { local name=$1 got=$2 want=$3
+  if grep -qE "$want" <<<"$got"; then PASS=$((PASS+1)); echo "PASS: $name"; else FAIL=$((FAIL+1)); echo "FAIL: $name (got: $got)"; fi; }
+api_check api_idle "$($FS_CLI -x 'mrf sessions')" "Active MRF Sessions: 0"
+timeout 25 sipp -sf "$DIR/sipp/uac_conf.xml" -key uri "sip:conf=apiroom@mrf.test" -p 5096 -m 1 -nd -i 127.0.0.1 127.0.0.1:5095 >$BASE/sipp_api.out 2>&1 & APIP=$!
+sleep 1
+api_check api_sessions_live "$($FS_CLI -x 'mrf sessions')" "Active MRF Sessions: 1 .*Conference: 1"
+api_check api_conf_live     "$($FS_CLI -x 'mrf conf list')" "Active MRF Conference Sessions: 1"
+api_check api_status        "$($FS_CLI -x 'mrf status')" "^\+OK mod_mrf"
+api_check api_unknown       "$($FS_CLI -x 'mrf bogus')" "^-ERR"
+wait $APIP; sleep 1
+api_check api_after_hangup  "$($FS_CLI -x 'mrf sessions')" "Active MRF Sessions: 0"
 [ -n "${KEEP:-}" ] || $FS_CLI -x "fsctl shutdown now" >/dev/null 2>&1
 echo "== $PASS passed, $FAIL failed (logs: $BASE) =="
 # FreeSWITCH logs/db embed the machine hostname: keep them only when something failed (or KEEP=1)

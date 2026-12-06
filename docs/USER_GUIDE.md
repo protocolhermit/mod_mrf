@@ -117,8 +117,8 @@ mrf [status|sessions|conf list]
 | Command | Description | Sample Output |
 | :--- | :--- | :--- |
 | `mrf status` | Displays module status and Release target | `+OK mod_mrf Release 19 (MRFC/MRFP Integrated) Active` |
-| `mrf sessions` | Displays count of active MRF channels | `Active MRF Sessions: 0` |
-| `mrf conf list` | Displays count of active MRF conference rooms | `Active MRF Conferences: 0` |
+| `mrf sessions` | Displays live MRF sessions, by service type | `Active MRF Sessions: 2 (IVR: 1, Conference: 1)` |
+| `mrf conf list` | Displays live MRF conference sessions (callers, not rooms) | `Active MRF Conference Sessions: 1` |
 
 ---
 

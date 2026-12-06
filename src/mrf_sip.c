@@ -1,6 +1,7 @@
 #include <stdio.h>
 #include <string.h>
 #include <stdlib.h>
+#include <strings.h>
 #include "mrf_sip.h"
 
 int mrf_sip_parse_pa_identity(const char *header_val, char *out_identity, size_t max_len) {
@@ -65,35 +66,85 @@ int mrf_sip_parse_charging_vector(const char *header_val, char *out_icid, size_t
     return 0;
 }
 
+/* Copy the next line (without CR/LF) into buf; returns 0 at end of input. */
+static int next_line(const char **p, char *buf, size_t len) {
+    if (!**p) return 0;
+    size_t n = strcspn(*p, "\r\n");
+    size_t c = n < len - 1 ? n : len - 1;
+    memcpy(buf, *p, c);
+    buf[c] = '\0';
+    *p += n;
+    *p += strspn(*p, "\r\n");
+    return 1;
+}
+
+#define MRF_MAX_PT 16
+
+/* Looks only at the first m=audio section. Picks AMR-WB, else AMR, else the first listed payload,
+ * then reads that payload's own a=fmtp (octet-align, mode-set). -1 if there is no audio section. */
 int mrf_sip_validate_sdp_amr(const char *sdp_body, mrf_codec_params_t *out_params) {
     if (!sdp_body || !out_params) return -1;
+    memset(out_params, 0, sizeof(*out_params));
 
-    memset(out_params, 0, sizeof(mrf_codec_params_t));
+    int pts[MRF_MAX_PT], npt = 0, have_audio = 0, in_audio = 0;
+    char names[MRF_MAX_PT][16] = {{0}};
+    char line[256];
 
-    if (strstr(sdp_body, "AMR-WB") || strstr(sdp_body, "amr-wb")) {
-        strncpy(out_params->codec_name, "AMR-WB", sizeof(out_params->codec_name) - 1);
-    } else if (strstr(sdp_body, "AMR") || strstr(sdp_body, "amr")) {
-        strncpy(out_params->codec_name, "AMR", sizeof(out_params->codec_name) - 1);
-    } else {
-        strncpy(out_params->codec_name, "PCMU", sizeof(out_params->codec_name) - 1);
-    }
-
-    if (strstr(sdp_body, "octet-align=1")) {
-        out_params->octet_aligned = 1;
-    } else {
-        out_params->octet_aligned = 0;
-    }
-
-    const char *mode_ptr = strstr(sdp_body, "mode-set=");
-    if (mode_ptr) {
-        mode_ptr += strlen("mode-set=");
-        size_t idx = 0;
-        while (*mode_ptr && *mode_ptr != ';' && *mode_ptr != '\r' && *mode_ptr != '\n' && idx < sizeof(out_params->mode_set) - 1) {
-            out_params->mode_set[idx++] = *mode_ptr++;
+    for (const char *p = sdp_body; next_line(&p, line, sizeof(line)); ) {
+        if (!strncmp(line, "m=", 2)) {
+            if (have_audio) break;                       /* end of the first audio section */
+            in_audio = !strncmp(line, "m=audio ", 8);
+            if (!in_audio) continue;
+            have_audio = 1;
+            char *tok = line + 8;                        /* port proto pt pt ... */
+            strsep(&tok, " "); strsep(&tok, " ");
+            for (char *t; tok && (t = strsep(&tok, " ")) && npt < MRF_MAX_PT; )
+                if (*t) pts[npt++] = atoi(t);
+        } else if (in_audio && !strncmp(line, "a=rtpmap:", 9)) {
+            int pt = atoi(line + 9);
+            const char *enc = strchr(line, ' ');
+            for (int k = 0; enc && k < npt; k++) {
+                if (pts[k] != pt) continue;
+                enc++;
+                size_t n = strcspn(enc, "/ ");
+                snprintf(names[k], sizeof(names[k]), "%.*s", (int)(n < 15 ? n : 15), enc);
+            }
         }
-        out_params->mode_set[idx] = '\0';
     }
+    if (!have_audio || npt == 0) return -1;
 
+    int pick = 0;
+    for (int k = 0; k < npt; k++) if (!strcasecmp(names[k], "AMR-WB")) { pick = k; goto chosen; }
+    for (int k = 0; k < npt; k++) if (!strcasecmp(names[k], "AMR")) { pick = k; break; }
+chosen:;
+    int pt = pts[pick];
+    out_params->payload_type = (uint32_t)pt;
+    if (!strcasecmp(names[pick], "AMR-WB")) snprintf(out_params->codec_name, sizeof(out_params->codec_name), "AMR-WB");
+    else if (!strcasecmp(names[pick], "AMR")) snprintf(out_params->codec_name, sizeof(out_params->codec_name), "AMR");
+    else if (*names[pick]) snprintf(out_params->codec_name, sizeof(out_params->codec_name), "%s", names[pick]);
+    else snprintf(out_params->codec_name, sizeof(out_params->codec_name), "%s",
+                  pt == 0 ? "PCMU" : pt == 8 ? "PCMA" : pt == 9 ? "G722" : pt == 18 ? "G729" : "UNKNOWN");
+
+    /* second pass: the chosen payload's fmtp inside the first audio section */
+    in_audio = 0; have_audio = 0;
+    for (const char *p = sdp_body; next_line(&p, line, sizeof(line)); ) {
+        if (!strncmp(line, "m=", 2)) {
+            if (have_audio) break;
+            in_audio = have_audio = !strncmp(line, "m=audio ", 8);
+        } else if (in_audio && !strncmp(line, "a=fmtp:", 7) && atoi(line + 7) == pt) {
+            const char *params = strchr(line, ' ');
+            if (!params) continue;
+            const char *oa = strstr(params, "octet-align=");
+            if (oa) out_params->octet_aligned = oa[12] == '1';
+            const char *ms = strstr(params, "mode-set=");
+            if (ms) {
+                ms += 9;
+                size_t n = strcspn(ms, "; \t");
+                snprintf(out_params->mode_set, sizeof(out_params->mode_set), "%.*s",
+                         (int)(n < sizeof(out_params->mode_set) - 1 ? n : sizeof(out_params->mode_set) - 1), ms);
+            }
+        }
+    }
     return 0;
 }
 

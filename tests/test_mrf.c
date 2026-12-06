@@ -165,6 +165,32 @@ void test_req_uri_builder(void) {
     printf("PASS: test_req_uri_builder\n");
 }
 
+void test_sdp_parsing_is_structural(void) {
+    mrf_codec_params_t c;
+    /* "amr"/"octet-align=1" outside the audio section must not count; PCMU offered first, AMR-WB preferred */
+    const char *sdp = "v=0\r\ns=amr framework session\r\nm=video 9000 RTP/AVP 97\r\na=rtpmap:97 H264/90000\r\n"
+        "a=fmtp:97 octet-align=1;mode-set=7\r\n"
+        "m=audio 10000 RTP/AVP 0 96 97\r\na=rtpmap:0 PCMU/8000\r\na=rtpmap:96 amr-wb/16000/1\r\n"
+        "a=fmtp:96 mode-set=0,1,2 ;octet-align=0\r\n";
+    assert(mrf_sip_validate_sdp_amr(sdp, &c) == 0);
+    assert(strcmp(c.codec_name, "AMR-WB") == 0 && c.payload_type == 96);
+    assert(c.octet_aligned == 0);                         /* video fmtp ignored */
+    assert(strcmp(c.mode_set, "0,1,2") == 0);             /* trimmed at space/semicolon */
+
+    const char *plain = "v=0\r\ns=-\r\nm=audio 4000 RTP/AVP 8\r\n";   /* static PT, no rtpmap */
+    assert(mrf_sip_validate_sdp_amr(plain, &c) == 0);
+    assert(strcmp(c.codec_name, "PCMA") == 0 && c.payload_type == 8);
+
+    const char *amr = "m=audio 4000 RTP/AVP 99\r\na=rtpmap:99 AMR/8000\r\na=fmtp:99 octet-align=1\r\n";
+    assert(mrf_sip_validate_sdp_amr(amr, &c) == 0);
+    assert(strcmp(c.codec_name, "AMR") == 0 && c.octet_aligned == 1);
+
+    assert(mrf_sip_validate_sdp_amr("v=0\r\nm=video 9 RTP/AVP 97\r\n", &c) != 0);   /* no audio */
+    assert(mrf_sip_validate_sdp_amr("", &c) != 0);
+    assert(mrf_sip_validate_sdp_amr(NULL, &c) != 0);
+    printf("PASS: test_sdp_parsing_is_structural\n");
+}
+
 int main(void) {
     printf("=== Running mod_mrf SIP/SDP Unit Tests ===\n"); fflush(stdout);
     test_pa_identity_parsing(); fflush(stdout);
@@ -180,6 +206,7 @@ int main(void) {
     test_conf_default_room(); fflush(stdout);
     test_sip_null_and_truncation(); fflush(stdout);
     test_req_uri_builder(); fflush(stdout);
+    test_sdp_parsing_is_structural(); fflush(stdout);
     printf("ALL SIP/SDP TESTS PASSED.\n"); fflush(stdout);
     return 0;
 }

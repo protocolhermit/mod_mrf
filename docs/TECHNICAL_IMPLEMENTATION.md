@@ -126,10 +126,14 @@ typedef struct {
    * **Fallback Logic:** If `icid-value` is empty or missing, `mod_mrf.c` auto-generates a fallback ICID formatted as `mrf-local-<session_uuid>`.
 
 3. **SDP AMR/AMR-WB Parameter Validation (`mrf_sip_validate_sdp_amr`)**:
-   * Inspects `m=audio` SDP lines for `AMR-WB` (16 kHz wideband) and `AMR` (8 kHz narrowband).
-   * Parses `a=fmtp` attributes to verify:
-     * `octet-align`: Enforces `octet-align=1` required by 3GPP TS 26.114 MTSI specifications.
-     * `mode-set`: Extracts active codec rate bitmask string (e.g., `0,1,2`).
+   * Parses only the first `m=audio` section (other media and session-level lines are ignored). Selects the offered
+     payload by `a=rtpmap` encoding name: `AMR-WB` first, then `AMR`, otherwise the first listed payload (static
+     payload types without `rtpmap` map to PCMU/PCMA/G722/G729). `MRF-Audio-Codec` is therefore the codec from the
+     offer, not the one FreeSWITCH finally negotiated. Returns -1 when there is no audio section.
+   * Reads that payload's own `a=fmtp` line:
+     * `octet-align`: `1` marks octet-aligned mode (3GPP TS 26.114).
+     * `mode-set`: Active codec rate set, trimmed at `;` or whitespace (e.g., `0,1,2`).
+   * Reports the selected `payload_type` in `mrf_codec_params_t`.
 
 ### 4.2 RFC 4240 IVR & Announcement Subsystem (`mrf_ivr.c`)
 
@@ -163,7 +167,7 @@ Generates structured telemetry for online (Ro) / offline (Rf) charging systems:
   4. `P-Charging-Vector-Term-IOI`: Terminating IOI
   5. `MRF-Service-Type`: `IVR` or `CONFERENCE`
   6. `MRF-Resource-URI`: Full Request-URI
-  7. `MRF-Audio-Codec`: Negotiated codec (`AMR-WB`, `AMR`, `PCMU`)
+  7. `MRF-Audio-Codec`: Codec selected from the offered SDP (`AMR-WB`, `AMR`, or the first offered payload, e.g. `PCMU`)
   8. `MRF-Start-Time`: Start epoch timestamp (microseconds)
   9. `MRF-End-Time`: End epoch timestamp (microseconds)
   10. `MRF-Duration-Sec`: Total session duration integer

@@ -8,8 +8,12 @@
 
 SWITCH_MODULE_DEFINITION(mod_mrf, mod_mrf_load, mod_mrf_shutdown, NULL);
 
+/* Live-session counters for the "mrf" CLI. */
+static switch_atomic_t g_active, g_active_ivr, g_active_conf;
+
 SWITCH_STANDARD_APP(mrf_exec_function)
 {
+    switch_atomic_inc(&g_active);
     switch_channel_t *channel = switch_core_session_get_channel(session);
 
     switch_log_printf(SWITCH_CHANNEL_SESSION_LOG(session), SWITCH_LOG_INFO, "mod_mrf: Executing 3GPP MRF logic for channel %s\n", switch_channel_get_name(channel));
@@ -57,6 +61,7 @@ SWITCH_STANDARD_APP(mrf_exec_function)
 
     if (mrf_ivr_parse_uri(mrf_sess->resource_uri, &ivr_params) == 0) {
         mrf_sess->service_type = MRF_SERVICE_IVR;
+        switch_atomic_inc(&g_active_ivr);
         switch_log_printf(SWITCH_CHANNEL_SESSION_LOG(session), SWITCH_LOG_INFO, "mod_mrf: Dispatching IVR playback file=%s repeat=%d\n", ivr_params.file_path, ivr_params.repeat_count);
         if (switch_channel_answer(channel) == SWITCH_STATUS_SUCCESS) {
             mrf_sess->answer_time = switch_micro_time_now();
@@ -68,6 +73,7 @@ SWITCH_STANDARD_APP(mrf_exec_function)
         }
     } else if (mrf_conf_parse_uri(mrf_sess->resource_uri, &conf_params) == 0) {
         mrf_sess->service_type = MRF_SERVICE_CONFERENCE;
+        switch_atomic_inc(&g_active_conf);
         char conf_app_args[256];
         if (zstr(conf_params.profile_name) || !strcmp(conf_params.profile_name, "default")) {
             snprintf(conf_app_args, sizeof(conf_app_args), "%s", conf_params.room_id);
@@ -80,6 +86,9 @@ SWITCH_STANDARD_APP(mrf_exec_function)
         switch_log_printf(SWITCH_CHANNEL_SESSION_LOG(session), SWITCH_LOG_WARNING, "mod_mrf: Unrecognized MRF Request-URI %s\n", mrf_sess->resource_uri);
     }
 
+    if (mrf_sess->service_type == MRF_SERVICE_IVR) switch_atomic_dec(&g_active_ivr);
+    else if (mrf_sess->service_type == MRF_SERVICE_CONFERENCE) switch_atomic_dec(&g_active_conf);
+    switch_atomic_dec(&g_active);
     mrf_sess->end_time = switch_micro_time_now();
     if (mrf_sess->service_type != MRF_SERVICE_UNKNOWN) mrf_charging_emit_event(mrf_sess);   /* rejected URIs are not billable */
 }
@@ -91,12 +100,13 @@ SWITCH_STANDARD_API(mrf_api_function)
         return SWITCH_STATUS_SUCCESS;
     }
 
-    if (!strcmp(cmd, "status")) {
+    if (!strcasecmp(cmd, "status")) {
         stream->write_function(stream, "+OK mod_mrf Release 19 (MRFC/MRFP Integrated) Active\n");
-    } else if (!strcmp(cmd, "sessions")) {
-        stream->write_function(stream, "Active MRF Sessions: 0\n");
-    } else if (!strcmp(cmd, "conf list")) {
-        stream->write_function(stream, "Active MRF Conferences: 0\n");
+    } else if (!strcasecmp(cmd, "sessions")) {
+        stream->write_function(stream, "Active MRF Sessions: %u (IVR: %u, Conference: %u)\n",
+                               switch_atomic_read(&g_active), switch_atomic_read(&g_active_ivr), switch_atomic_read(&g_active_conf));
+    } else if (!strcasecmp(cmd, "conf list")) {
+        stream->write_function(stream, "Active MRF Conference Sessions: %u\n", switch_atomic_read(&g_active_conf));
     } else {
         stream->write_function(stream, "-ERR Unknown mrf command\n");
     }
