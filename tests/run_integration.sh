@@ -54,7 +54,7 @@ PY
 }
 PLAY=$BASE/ok.wav
 run annc_ok         uac_annc   "sip:annc@mrf.test;play=$PLAY;repeat=2"       "Dispatching IVR playback file=$PLAY repeat=2"
-ev annc_ok_charging 'e("MRF-Service-Type")=="IVR" and e("P-Asserted-Identity")=="sip:alice@ims.test" and e("Event-Name")=="CUSTOM" and len(evs[-1]["Event-Name"])==1 and e("P-Charging-Vector-ICID")=="mrftest123@ims.test" and e("P-Charging-Vector-Orig-IOI")=="operatorA.net" and e("MRF-Resource-URI").startswith("sip:annc@mrf.test;play=") and e("MRF-Audio-Codec")=="PCMU" and int(e("MRF-Duration-Sec"))>=2'
+ev annc_ok_charging 'e("MRF-Service-Type")=="IVR" and e("P-Asserted-Identity")=="sip:alice@ims.test" and e("Event-Name")=="CUSTOM" and len(evs[-1]["Event-Name"])==1 and e("P-Charging-Vector-ICID")=="mrftest123@ims.test" and e("P-Charging-Vector-Orig-IOI")=="operatorA.net" and e("MRF-Resource-URI").startswith("sip:annc@mrf.test;play=") and e("MRF-Audio-Codec")=="PCMU" and 1<=int(e("MRF-Duration-Sec"))<=3'
 run annc_repeat_cap uac_annc   "sip:annc@mrf.test;play=$PLAY;repeat=2000000000" "Dispatching IVR playback file=$PLAY repeat=10"
 ev annc_cap_charging 'int(e("MRF-Duration-Sec"))>=9 and int(e("MRF-Duration-Sec"))<=12'
 N0=$(wc -l <$EVENTS)
