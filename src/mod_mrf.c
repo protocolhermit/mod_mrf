@@ -14,6 +14,7 @@ static switch_atomic_t g_active, g_active_ivr, g_active_conf;
 /* Policy from mrf.conf (empty = unrestricted). Written only at load time. */
 static char g_sound_root[256];
 static char g_conf_profiles[256];
+static long g_interim_secs = 60;   /* interim-interval; 0 disables interim events */
 
 static void mrf_load_config(void)
 {
@@ -23,17 +24,48 @@ static void mrf_load_config(void)
         for (param = switch_xml_child(settings, "param"); param; param = param->next) {
             const char *name = switch_xml_attr_soft(param, "name"), *val = switch_xml_attr_soft(param, "value");
             if (!strcmp(name, "sound-root")) snprintf(g_sound_root, sizeof(g_sound_root), "%s", val);
+            else if (!strcmp(name, "interim-interval")) { g_interim_secs = strtol(val, NULL, 10); if (g_interim_secs < 0) g_interim_secs = 0; }
             else if (!strcmp(name, "conference-profiles")) snprintf(g_conf_profiles, sizeof(g_conf_profiles), "%s", val);
         }
     }
     switch_xml_free(xml);
 }
 
-/* A charging event for this session; START when answered, STOP at the end. */
+/* A charging event for this session: START (answered), INTERIM (periodic), STOP (ended).
+ * Serialised so no INTERIM can follow STOP; STOP marks the session done. */
 static void mrf_emit(mrf_session_t *mrf_sess, const char *type)
 {
-    mrf_sess->end_time = switch_micro_time_now();
-    mrf_charging_emit_event(mrf_sess, type);
+    switch_mutex_t *lk = mrf_sess->lock;
+    int stop = !strcmp(type, "STOP");
+    switch_mutex_lock(lk);
+    if (!mrf_sess->done) {
+        mrf_sess->end_time = switch_micro_time_now();
+        mrf_charging_emit_event(mrf_sess, type);
+        if (stop) mrf_sess->done = 1;
+    }
+    switch_mutex_unlock(lk);
+}
+
+/* Runs on the core scheduler thread, not the session thread, so it can report while playback/conference blocks. */
+static void mrf_interim_task(switch_scheduler_task_t *task)
+{
+    switch_core_session_t *s = switch_core_session_locate((const char *)task->cmd_arg);
+    task->repeat = 0;                                  /* stop unless the session is still running */
+    if (!s) return;
+    mrf_session_t *m = switch_channel_get_private(switch_core_session_get_channel(s), "mrf_session");
+    if (m && !m->done) {
+        mrf_emit(m, "INTERIM");
+        task->repeat = (uint32_t)g_interim_secs;
+    }
+    switch_core_session_rwunlock(s);
+}
+
+static void mrf_start_interim(switch_core_session_t *session)
+{
+    if (g_interim_secs <= 0) return;
+    char *uuid = strdup(switch_core_session_get_uuid(session));   /* freed by the scheduler (SSHF_FREE_ARG) */
+    if (!uuid) return;
+    switch_scheduler_add_task(switch_epoch_time_now(NULL) + g_interim_secs, mrf_interim_task, "mrf_interim", "mrf_interim", 0, uuid, SSHF_FREE_ARG);
 }
 
 /* True if the last application ran but reported a failure (e.g. playback "FILE NOT FOUND"). */
@@ -51,6 +83,7 @@ static void mrf_run_ivr(switch_core_session_t *session, switch_channel_t *channe
 
     mrf_sess->answer_time = switch_micro_time_now();
     mrf_emit(mrf_sess, "START");
+    mrf_start_interim(session);
     /* Without a timer, playback paces itself off inbound RTP and stalls if the UE sends none. */
     if (zstr(switch_channel_get_variable(channel, "timer_name"))) switch_channel_set_variable(channel, "timer_name", "soft");
     for (int i = 0; i < p->repeat_count && switch_channel_ready(channel); i++) {
@@ -68,6 +101,7 @@ static void mrf_run_conference(switch_core_session_t *session, switch_channel_t 
 
     mrf_sess->answer_time = switch_micro_time_now();   /* the conference app answers the channel itself */
     mrf_emit(mrf_sess, "START");
+    mrf_start_interim(session);
     if (mrf_app_failed(channel, switch_core_session_execute_application(session, "conference", args))) mrf_sess->outcome = MRF_RESULT_FAILED;
 }
 
@@ -118,6 +152,8 @@ SWITCH_STANDARD_APP(mrf_exec_function)
     mrf_session_t *mrf_sess = switch_core_session_alloc(session, sizeof(mrf_session_t));
     memset(mrf_sess, 0, sizeof(mrf_session_t));
     mrf_sess->fs_session = session;
+    switch_mutex_init((switch_mutex_t **)&mrf_sess->lock, SWITCH_MUTEX_NESTED, switch_core_session_get_pool(session));
+    switch_channel_set_private(channel, "mrf_session", mrf_sess);
     mrf_sess->start_time = switch_micro_time_now();
 
     mrf_collect_session_info(session, channel, mrf_sess);

@@ -113,6 +113,8 @@ create `conf/autoload_configs/mrf.conf.xml` (read at module load; reload the mod
     <param name="sound-root" value="/var/lib/freeswitch/sounds"/>
     <!-- comma-separated; profile= must be listed ("default" must be listed to allow the default profile) -->
     <param name="conference-profiles" value="default,ultrahd"/>
+    <!-- seconds between INTERIM charging events while a session is up; 0 disables (default 60) -->
+    <param name="interim-interval" value="60"/>
   </settings>
 </configuration>
 ```
@@ -168,6 +170,7 @@ MRF-Result: OK
 MRF-Event-Type: STOP
 ```
 
-Two events are emitted per session: `MRF-Event-Type: START` when the call is answered (so a crash mid-session still leaves a
-record, with the same ICID) and `STOP` when it ends. `MRF-Result` is `FAILED` when the answer, playback (e.g. file not
+Events are emitted per session with the same ICID: `MRF-Event-Type: START` when the call is answered, `INTERIM` every
+`interim-interval` seconds while it is up (`MRF-Duration-Sec` is the time so far), and `STOP` when it ends. A crash
+mid-session still leaves START and the interims. `MRF-Result` is `FAILED` when the answer, playback (e.g. file not
 found) or conference application did not succeed; billing should decide whether to charge those.

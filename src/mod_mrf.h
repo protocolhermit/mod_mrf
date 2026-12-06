@@ -49,6 +49,8 @@ typedef struct {
     char *orig_ioi;
     char *term_ioi;
     mrf_service_type_t service_type;
+    volatile int done;             /* set under lock when STOP is emitted; the interim task checks it */
+    void *lock;                    /* switch_mutex_t*, serialises START/INTERIM/STOP emission */
     mrf_result_t outcome;          /* FAILED if the answer/playback/conference app did not succeed */
     char *resource_uri;
     mrf_codec_params_t codec_params;

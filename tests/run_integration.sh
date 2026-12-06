@@ -48,22 +48,26 @@ ev() {
 import json,sys
 evs=[json.loads(l) for l in open(sys.argv[1]) if l.strip()]
 e=lambda k:(evs[-1].get(k) or [""])[0] if evs else ""
+types=[x.get("MRF-Event-Type",[""])[0] for x in evs]
+j=len(types)-2
+while j>=0 and types[j]!="STOP": j-=1
+blk=types[j+1:]     # START, INTERIM..., STOP of the latest session
 sys.exit(0 if evs and eval(sys.argv[2]) else 1)
 PY
   then PASS=$((PASS+1)); echo "PASS: $1"; else FAIL=$((FAIL+1)); echo "FAIL: $1"; tail -1 $EVENTS; fi
 }
 PLAY=$BASE/ok.wav
 run annc_ok         uac_annc   "sip:annc@mrf.test;play=$PLAY;repeat=2"       "Dispatching IVR playback file=$PLAY repeat=2"
-ev annc_ok_charging 'e("MRF-Service-Type")=="IVR" and e("MRF-Event-Type")=="STOP" and e("MRF-Result")=="OK" and len(evs)>=2 and evs[-2]["MRF-Event-Type"][0]=="START" and evs[-2]["P-Charging-Vector-ICID"][0]==e("P-Charging-Vector-ICID") and e("P-Asserted-Identity")=="sip:alice@ims.test" and e("Event-Name")=="CUSTOM" and len(evs[-1]["Event-Name"])==1 and e("P-Charging-Vector-ICID")=="mrftest123@ims.test" and e("P-Charging-Vector-Orig-IOI")=="operatorA.net" and e("MRF-Resource-URI").startswith("sip:annc@mrf.test;play=") and e("MRF-Audio-Codec")=="PCMU" and 1<=int(e("MRF-Duration-Sec"))<=3'
+ev annc_ok_charging 'e("MRF-Service-Type")=="IVR" and e("MRF-Event-Type")=="STOP" and e("MRF-Result")=="OK" and blk[0]=="START" and blk[-1]=="STOP" and e("P-Asserted-Identity")=="sip:alice@ims.test" and e("Event-Name")=="CUSTOM" and len(evs[-1]["Event-Name"])==1 and e("P-Charging-Vector-ICID")=="mrftest123@ims.test" and e("P-Charging-Vector-Orig-IOI")=="operatorA.net" and e("MRF-Resource-URI").startswith("sip:annc@mrf.test;play=") and e("MRF-Audio-Codec")=="PCMU" and 1<=int(e("MRF-Duration-Sec"))<=3'
 run annc_repeat_cap uac_annc   "sip:annc@mrf.test;play=$PLAY;repeat=2000000000" "Dispatching IVR playback file=$PLAY repeat=10"
-ev annc_cap_charging 'int(e("MRF-Duration-Sec"))>=9 and int(e("MRF-Duration-Sec"))<=12'
+ev annc_cap_charging 'int(e("MRF-Duration-Sec"))>=9 and int(e("MRF-Duration-Sec"))<=12 and blk.count("INTERIM")>=5 and blk.count("INTERIM")<=11'
 N0=$(wc -l <$EVENTS)
 run annc_remote     uac_reject "sip:annc@mrf.test;play=http://evil.test/x.wav" "Unrecognized MRF Request-URI" "Dispatching IVR"
 run annc_traversal  uac_reject "sip:annc@mrf.test;play=/tmp/../etc/passwd"   "Unrecognized MRF Request-URI" "Dispatching IVR"
 # rejected URIs must not produce a charging record
 [ "$(wc -l <$EVENTS)" = "$N0" ] && { PASS=$((PASS+1)); echo "PASS: reject_no_charging_annc"; } || { FAIL=$((FAIL+1)); echo "FAIL: reject_no_charging_annc"; }
 run conf_ok         uac_conf   "sip:conf=room1@mrf.test;profile=default"     "conference\(room1\)"
-ev conf_ok_charging 'e("MRF-Service-Type")=="CONFERENCE" and e("P-Charging-Vector-ICID")=="mrftest123@ims.test"'
+ev conf_ok_charging 'e("MRF-Service-Type")=="CONFERENCE" and blk[0]=="START" and "INTERIM" in blk and blk[-1]=="STOP" and e("P-Charging-Vector-ICID")=="mrftest123@ims.test"'
 # a missing sound file is reported FAILED (not silently billed as OK)
 run annc_missing    uac_annc   "sip:annc@mrf.test;play=$BASE/nofile.wav"     "Dispatching IVR playback file=$BASE/nofile.wav"
 ev annc_missing_charging 'e("MRF-Event-Type")=="STOP" and e("MRF-Result")=="FAILED"'

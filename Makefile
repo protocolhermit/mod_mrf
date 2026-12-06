@@ -14,13 +14,16 @@ all: $(MODNAME).la test_mrf
 $(MODNAME).la: $(OBJS)
 	$(LIBTOOL) --mode=link $(CC) $(CFLAGS) -o $@ $(OBJS) -rpath $(MODDIR) -module -avoid-version -shared
 
-src/%.lo: src/%.c
+# any header change (e.g. mrf_session_t layout) must rebuild every object
+HEADERS := $(wildcard src/*.h)
+
+src/%.lo: src/%.c $(HEADERS)
 	$(LIBTOOL) --mode=compile $(CC) $(CFLAGS) -c $< -o $@
 
 install: $(MODNAME).la
 	$(LIBTOOL) --mode=install install -c $(MODNAME).la $(MODDIR)/
 
-test_mrf: tests/test_mrf.c src/mrf_sip.c src/mrf_ivr.c src/mrf_conference.c src/mrf_charging.c
+test_mrf: tests/test_mrf.c src/mrf_sip.c src/mrf_ivr.c src/mrf_conference.c src/mrf_charging.c $(HEADERS)
 	$(CC) -fdebug-prefix-map=$(CURDIR)=. -Wall -Werror -g -I./src -DMRF_TEST_SUITE tests/test_mrf.c src/mrf_sip.c src/mrf_ivr.c src/mrf_conference.c src/mrf_charging.c -o test_mrf
 
 clean:

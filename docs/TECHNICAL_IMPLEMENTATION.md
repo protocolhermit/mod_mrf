@@ -175,10 +175,13 @@ Generates structured telemetry for online (Ro) / offline (Rf) charging systems:
   9. `MRF-End-Time`: End epoch timestamp (microseconds)
   10. `MRF-Duration-Sec`: Total session duration integer
   11. `MRF-Result`: `OK`, or `FAILED` if answer/playback ("FILE NOT FOUND", errors)/conference did not succeed
-  12. `MRF-Event-Type`: `START` (answered) or `STOP` (ended)
-* Two events per charged session (START, STOP). None when the Request-URI is not recognised, fails validation or is
-  rejected by the `mrf.conf` policy. There is no periodic interim event: a very long session is covered only by START
-  until it ends.
+  12. `MRF-Event-Type`: `START` (answered), `INTERIM` (periodic) or `STOP` (ended)
+* START and STOP per charged session, plus INTERIM every `interim-interval` seconds (default 60, 0 disables). None of
+  these when the Request-URI is not recognised, fails validation or is rejected by the `mrf.conf` policy.
+* **Interim mechanism**: the session thread is blocked inside `playback`/`conference`, so a core-scheduler task
+  (`mrf_interim_task`) emits INTERIM. It finds the session by UUID, reads the `mrf_session_t` from channel private data,
+  and re-arms itself via `task->repeat`; it stops once the session is gone or `done` is set. A per-session mutex
+  serialises START/INTERIM/STOP, and STOP sets `done`, so an INTERIM can never follow STOP.
 * Dispatches event into FreeSWITCH event bus using `switch_event_create_subclass()` and `switch_event_fire()`.
 
 ---
