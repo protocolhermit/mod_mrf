@@ -23,46 +23,37 @@ int mrf_sip_parse_pa_identity(const char *header_val, char *out_identity, size_t
     return 0;
 }
 
-int mrf_sip_parse_charging_vector(const char *header_val, char *out_icid, size_t icid_len, char *out_orig_ioi, size_t orig_len, char *out_term_ioi, size_t term_len) {
-    if (!header_val) return -1;
+/* Value of "key=" in hay, where key must start the string or follow a char in bounds. */
+static const char *find_key(const char *hay, const char *key, const char *bounds) {
+    size_t klen = strlen(key);
+    for (const char *p = hay; (p = strstr(p, key)) != NULL; p += klen) {
+        if (p != hay && !strchr(bounds, p[-1])) continue;
+        if (p[klen] == '=') return p + klen + 1;
+    }
+    return NULL;
+}
 
-    if (out_icid && icid_len > 0) out_icid[0] = '\0';
+/* Copy a header parameter value: optional leading quote, ends at quote, ';' or space. Truncates to len-1. */
+static void copy_param(const char *hdr, const char *key, char *out, size_t len) {
+    if (!out || len == 0) return;
+    const char *v = find_key(hdr, key, "; ,\t");
+    if (!v) return;
+    if (*v == '"') v++;
+    size_t n = strcspn(v, "\"; ");
+    if (n > len - 1) n = len - 1;
+    memcpy(out, v, n);
+    out[n] = '\0';
+}
+
+int mrf_sip_parse_charging_vector(const char *header_val, char *out_icid, size_t icid_len, char *out_orig_ioi, size_t orig_len, char *out_term_ioi, size_t term_len) {
+    if (out_icid && icid_len > 0) out_icid[0] = '\0';          /* always leave outputs defined */
     if (out_orig_ioi && orig_len > 0) out_orig_ioi[0] = '\0';
     if (out_term_ioi && term_len > 0) out_term_ioi[0] = '\0';
+    if (!header_val) return -1;
 
-    const char *icid_ptr = strstr(header_val, "icid-value=");
-    if (icid_ptr && out_icid && icid_len > 0) {
-        icid_ptr += strlen("icid-value=");
-        if (*icid_ptr == '"') icid_ptr++;
-        size_t idx = 0;
-        while (*icid_ptr && *icid_ptr != '"' && *icid_ptr != ';' && *icid_ptr != ' ' && idx < icid_len - 1) {
-            out_icid[idx++] = *icid_ptr++;
-        }
-        out_icid[idx] = '\0';
-    }
-
-    const char *orig_ptr = strstr(header_val, "orig-ioi=");
-    if (orig_ptr && out_orig_ioi && orig_len > 0) {
-        orig_ptr += strlen("orig-ioi=");
-        if (*orig_ptr == '"') orig_ptr++;
-        size_t idx = 0;
-        while (*orig_ptr && *orig_ptr != '"' && *orig_ptr != ';' && *orig_ptr != ' ' && idx < orig_len - 1) {
-            out_orig_ioi[idx++] = *orig_ptr++;
-        }
-        out_orig_ioi[idx] = '\0';
-    }
-
-    const char *term_ptr = strstr(header_val, "term-ioi=");
-    if (term_ptr && out_term_ioi && term_len > 0) {
-        term_ptr += strlen("term-ioi=");
-        if (*term_ptr == '"') term_ptr++;
-        size_t idx = 0;
-        while (*term_ptr && *term_ptr != '"' && *term_ptr != ';' && *term_ptr != ' ' && idx < term_len - 1) {
-            out_term_ioi[idx++] = *term_ptr++;
-        }
-        out_term_ioi[idx] = '\0';
-    }
-
+    copy_param(header_val, "icid-value", out_icid, icid_len);
+    copy_param(header_val, "orig-ioi", out_orig_ioi, orig_len);
+    copy_param(header_val, "term-ioi", out_term_ioi, term_len);
     return 0;
 }
 
@@ -158,16 +149,11 @@ int mrf_sip_build_req_uri(const char *user, const char *host, const char *params
 
 int mrf_uri_get_param(const char *uri, const char *key, const char *stop, char *out, size_t out_len) {
     if (!uri || !key || !out || out_len == 0) return -1;
-    size_t klen = strlen(key);
-    for (const char *p = uri; (p = strstr(p, key)) != NULL; p += klen) {
-        if (p != uri && !strchr(":;?&", p[-1])) continue;
-        if (p[klen] != '=') continue;
-        const char *v = p + klen + 1;
-        size_t n = strcspn(v, stop);
-        if (n >= out_len) return -1;
-        memcpy(out, v, n);
-        out[n] = '\0';
-        return 0;
-    }
-    return 1;
+    const char *v = find_key(uri, key, ":;?&");
+    if (!v) return 1;
+    size_t n = strcspn(v, stop);
+    if (n >= out_len) return -1;
+    memcpy(out, v, n);
+    out[n] = '\0';
+    return 0;
 }

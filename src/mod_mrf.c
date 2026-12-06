@@ -11,18 +11,34 @@ SWITCH_MODULE_DEFINITION(mod_mrf, mod_mrf_load, mod_mrf_shutdown, NULL);
 /* Live-session counters for the "mrf" CLI. */
 static switch_atomic_t g_active, g_active_ivr, g_active_conf;
 
-SWITCH_STANDARD_APP(mrf_exec_function)
+/* RFC 4240 announcement: answer, then play the file repeat_count times (stops on failure/hangup). */
+static void mrf_run_ivr(switch_core_session_t *session, switch_channel_t *channel, mrf_session_t *mrf_sess, const mrf_ivr_params_t *p)
 {
-    switch_atomic_inc(&g_active);
-    switch_channel_t *channel = switch_core_session_get_channel(session);
+    switch_log_printf(SWITCH_CHANNEL_SESSION_LOG(session), SWITCH_LOG_INFO, "mod_mrf: Dispatching IVR playback file=%s repeat=%d\n", p->file_path, p->repeat_count);
+    if (switch_channel_answer(channel) != SWITCH_STATUS_SUCCESS) return;
 
-    switch_log_printf(SWITCH_CHANNEL_SESSION_LOG(session), SWITCH_LOG_INFO, "mod_mrf: Executing 3GPP MRF logic for channel %s\n", switch_channel_get_name(channel));
+    mrf_sess->answer_time = switch_micro_time_now();
+    /* Without a timer, playback paces itself off inbound RTP and stalls if the UE sends none. */
+    if (zstr(switch_channel_get_variable(channel, "timer_name"))) switch_channel_set_variable(channel, "timer_name", "soft");
+    for (int i = 0; i < p->repeat_count && switch_channel_ready(channel); i++) {
+        if (switch_core_session_execute_application(session, "playback", p->file_path) != SWITCH_STATUS_SUCCESS) break;
+    }
+}
 
-    mrf_session_t *mrf_sess = switch_core_session_alloc(session, sizeof(mrf_session_t));
-    memset(mrf_sess, 0, sizeof(mrf_session_t));
-    mrf_sess->fs_session = session;
-    mrf_sess->start_time = switch_micro_time_now();
+/* TS 24.147 conference: hand the caller to FreeSWITCH's conference app as room[@profile]. */
+static void mrf_run_conference(switch_core_session_t *session, mrf_session_t *mrf_sess, const mrf_conf_params_t *p)
+{
+    char args[256];
+    if (zstr(p->profile_name) || !strcmp(p->profile_name, "default")) snprintf(args, sizeof(args), "%s", p->room_id);
+    else snprintf(args, sizeof(args), "%s@%s", p->room_id, p->profile_name);
 
+    mrf_sess->answer_time = switch_micro_time_now();   /* the conference app answers the channel itself */
+    switch_core_session_execute_application(session, "conference", args);
+}
+
+/* Fill identity, charging vector, codec and the full Request-URI on mrf_sess from the channel. */
+static void mrf_collect_session_info(switch_core_session_t *session, switch_channel_t *channel, mrf_session_t *mrf_sess)
+{
     /* Only the asserted identity is billable; From/caller-id are caller-controlled, so no fallback.
      * sofia keeps just the user part unless the profile sets p-asserted-id-parse=verbatim. */
     const char *pa_id = switch_channel_get_variable(channel, "sip_P-Asserted-Identity");
@@ -55,6 +71,21 @@ SWITCH_STANDARD_APP(mrf_exec_function)
         req_uri[0] = '\0';
     }
     mrf_sess->resource_uri = switch_core_session_strdup(session, req_uri);
+}
+
+SWITCH_STANDARD_APP(mrf_exec_function)
+{
+    switch_atomic_inc(&g_active);
+    switch_channel_t *channel = switch_core_session_get_channel(session);
+
+    switch_log_printf(SWITCH_CHANNEL_SESSION_LOG(session), SWITCH_LOG_INFO, "mod_mrf: Executing 3GPP MRF logic for channel %s\n", switch_channel_get_name(channel));
+
+    mrf_session_t *mrf_sess = switch_core_session_alloc(session, sizeof(mrf_session_t));
+    memset(mrf_sess, 0, sizeof(mrf_session_t));
+    mrf_sess->fs_session = session;
+    mrf_sess->start_time = switch_micro_time_now();
+
+    mrf_collect_session_info(session, channel, mrf_sess);
 
     mrf_ivr_params_t ivr_params;
     mrf_conf_params_t conf_params;
@@ -62,26 +93,11 @@ SWITCH_STANDARD_APP(mrf_exec_function)
     if (mrf_ivr_parse_uri(mrf_sess->resource_uri, &ivr_params) == 0) {
         mrf_sess->service_type = MRF_SERVICE_IVR;
         switch_atomic_inc(&g_active_ivr);
-        switch_log_printf(SWITCH_CHANNEL_SESSION_LOG(session), SWITCH_LOG_INFO, "mod_mrf: Dispatching IVR playback file=%s repeat=%d\n", ivr_params.file_path, ivr_params.repeat_count);
-        if (switch_channel_answer(channel) == SWITCH_STATUS_SUCCESS) {
-            mrf_sess->answer_time = switch_micro_time_now();
-            /* Without a timer, playback paces itself off inbound RTP and stalls if the UE sends none. */
-            if (zstr(switch_channel_get_variable(channel, "timer_name"))) switch_channel_set_variable(channel, "timer_name", "soft");
-            for (int i = 0; i < ivr_params.repeat_count && switch_channel_ready(channel); i++) {
-                if (switch_core_session_execute_application(session, "playback", ivr_params.file_path) != SWITCH_STATUS_SUCCESS) break;
-            }
-        }
+        mrf_run_ivr(session, channel, mrf_sess, &ivr_params);
     } else if (mrf_conf_parse_uri(mrf_sess->resource_uri, &conf_params) == 0) {
         mrf_sess->service_type = MRF_SERVICE_CONFERENCE;
         switch_atomic_inc(&g_active_conf);
-        char conf_app_args[256];
-        if (zstr(conf_params.profile_name) || !strcmp(conf_params.profile_name, "default")) {
-            snprintf(conf_app_args, sizeof(conf_app_args), "%s", conf_params.room_id);
-        } else {
-            snprintf(conf_app_args, sizeof(conf_app_args), "%s@%s", conf_params.room_id, conf_params.profile_name);
-        }
-        mrf_sess->answer_time = switch_micro_time_now();   /* conference app answers the channel itself */
-        switch_core_session_execute_application(session, "conference", conf_app_args);
+        mrf_run_conference(session, mrf_sess, &conf_params);
     } else {
         switch_log_printf(SWITCH_CHANNEL_SESSION_LOG(session), SWITCH_LOG_WARNING, "mod_mrf: Unrecognized MRF Request-URI %s\n", mrf_sess->resource_uri);
     }

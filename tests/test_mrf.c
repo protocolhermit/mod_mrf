@@ -191,6 +191,20 @@ void test_sdp_parsing_is_structural(void) {
     printf("PASS: test_sdp_parsing_is_structural\n");
 }
 
+void test_charging_vector_edge_cases(void) {
+    char icid[32] = "stale", o[32] = "stale", t[32] = "stale";
+    /* NULL header: report failure but never leave stale/uninitialised output behind */
+    assert(mrf_sip_parse_charging_vector(NULL, icid, sizeof(icid), o, sizeof(o), t, sizeof(t)) != 0);
+    assert(!icid[0] && !o[0] && !t[0]);
+    /* keys must start a parameter: "xicid-value" / "my-orig-ioi" are not the real ones */
+    assert(mrf_sip_parse_charging_vector("xicid-value=bad;my-orig-ioi=bad;term-ioi=\"q net\";icid-value=ok",
+                                         icid, sizeof(icid), o, sizeof(o), t, sizeof(t)) == 0);
+    assert(strcmp(icid, "ok") == 0 && !o[0] && strcmp(t, "q") == 0);
+    /* NULL output buffers are allowed */
+    assert(mrf_sip_parse_charging_vector("icid-value=1", NULL, 0, NULL, 0, NULL, 0) == 0);
+    printf("PASS: test_charging_vector_edge_cases\n");
+}
+
 int main(void) {
     printf("=== Running mod_mrf SIP/SDP Unit Tests ===\n"); fflush(stdout);
     test_pa_identity_parsing(); fflush(stdout);
@@ -207,6 +221,7 @@ int main(void) {
     test_sip_null_and_truncation(); fflush(stdout);
     test_req_uri_builder(); fflush(stdout);
     test_sdp_parsing_is_structural(); fflush(stdout);
+    test_charging_vector_edge_cases(); fflush(stdout);
     printf("ALL SIP/SDP TESTS PASSED.\n"); fflush(stdout);
     return 0;
 }

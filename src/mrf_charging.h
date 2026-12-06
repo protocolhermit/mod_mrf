@@ -9,8 +9,10 @@ typedef struct {
     char header_value[128];
 } mrf_event_header_t;
 
+#define MRF_MAX_EVENT_HEADERS 12   /* build_event_headers adds 10; the rest is headroom */
+
 typedef struct {
-    mrf_event_header_t headers[16];
+    mrf_event_header_t headers[MRF_MAX_EVENT_HEADERS];
     size_t header_count;
 } mrf_charging_event_data_t;
 
